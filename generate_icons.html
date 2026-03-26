@@ -1,0 +1,28 @@
+<!-- Open this file in a browser to generate icon PNGs, then save them to icons/ folder -->
+<!-- Or just replace with your own icons -->
+<canvas id="c"></canvas>
+<script>
+[16, 48, 128].forEach(size => {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  // Background
+  ctx.fillStyle = '#1a1a2e';
+  ctx.beginPath();
+  ctx.roundRect(0, 0, size, size, size * 0.15);
+  ctx.fill();
+  // Text
+  ctx.fillStyle = '#e94560';
+  ctx.font = `bold ${size * 0.45}px Arial`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('B', size/2, size/2);
+  // Download link
+  const a = document.createElement('a');
+  a.download = `icon${size}.png`;
+  a.href = c.toDataURL();
+  a.textContent = `Download ${size}x${size}`;
+  document.body.appendChild(a);
+  document.body.appendChild(document.createElement('br'));
+});
+</script>

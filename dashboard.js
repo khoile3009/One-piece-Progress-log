@@ -1,0 +1,845 @@
+// Dashboard controller
+
+let currentStats = null;
+let rawData = null;
+let dashSortCol = 'matches';
+let dashSortDir = 'desc';
+
+const COLORS = {
+  green: '#4ecca3',
+  red: '#e94560',
+  yellow: '#f5c542',
+  blue: '#4a9eff',
+  grid: '#1c1c32',
+  text: '#7a7a9a',
+  line: '#e94560',
+  fill: 'rgba(233, 69, 96, 0.1)',
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  const fetchBtn = document.getElementById('fetchBtn');
+  const fullRefreshBtn = document.getElementById('fullRefreshBtn');
+  const gameFilter = document.getElementById('gameFilter');
+
+  // Load from IndexedDB (migrate from chrome.storage.local on first run)
+  (async () => {
+    try {
+      await tournamentDB.init();
+      await tournamentDB.migrateFromChromeStorage();
+      rawData = await tournamentDB.getAllEvents();
+      if (rawData.length > 0) {
+        showDashboard(rawData);
+        const lastSync = await tournamentDB.getMeta('lastSync');
+        fetchBtn.textContent = 'Sync New';
+        if (lastSync) {
+          fetchBtn.title = `Last sync: ${new Date(lastSync).toLocaleString()}`;
+        }
+      }
+    } catch (err) {
+      console.error('[BandaiTCG] DB load error:', err);
+    }
+  })();
+
+  fetchBtn.addEventListener('click', () => doSync(false));
+
+  fullRefreshBtn.addEventListener('click', () => {
+    if (confirm('This will re-download all events from scratch. Continue?')) {
+      doSync(true);
+    }
+  });
+
+  async function doSync(fullRefresh) {
+    fetchBtn.disabled = true;
+    fullRefreshBtn.disabled = true;
+    fetchBtn.textContent = 'Loading...';
+    showStatus('<div class="spinner"></div><p>Connecting...</p>');
+
+    try {
+      const token = await getAuthToken();
+      if (!token) {
+        showStatus('Not logged in. Open <b>bandai-tcg-plus.com</b> in another tab and log in first.');
+        fetchBtn.disabled = false;
+        fullRefreshBtn.disabled = false;
+        fetchBtn.textContent = rawData?.length ? 'Sync New' : 'Fetch Data';
+        return;
+      }
+
+      const api = new BandaiAPI(token);
+
+      if (fullRefresh) {
+        await tournamentDB.clearAll();
+        showStatus('<div class="spinner"></div><p>Full refresh — fetching all events...</p>');
+        const allData = await api.getAllData('', (msg) => {
+          showStatus(`<div class="spinner"></div><p>${msg}</p>`);
+        });
+        await tournamentDB.saveEvents(allData);
+      } else {
+        const storedIds = await tournamentDB.getStoredEventIds();
+        const newData = await api.syncNewData(storedIds, (msg) => {
+          showStatus(`<div class="spinner"></div><p>${msg}</p>`);
+        });
+        if (newData.length > 0) {
+          await tournamentDB.saveEvents(newData);
+        }
+      }
+
+      await tournamentDB.setMeta('lastSync', new Date().toISOString());
+      rawData = await tournamentDB.getAllEvents();
+      showDashboard(rawData);
+      fetchBtn.textContent = 'Sync New';
+    } catch (err) {
+      showStatus(`Error: ${err.message}`);
+      console.error(err);
+      fetchBtn.textContent = 'Retry';
+    }
+    fetchBtn.disabled = false;
+    fullRefreshBtn.disabled = false;
+  }
+
+  gameFilter.addEventListener('change', () => {
+    if (rawData) showDashboard(rawData, gameFilter.value);
+  });
+
+  // Sortable opponent column headers
+  document.querySelectorAll('th.sortable-dash').forEach(th => {
+    th.addEventListener('click', () => {
+      const col = th.dataset.sort;
+      if (dashSortCol === col) {
+        dashSortDir = dashSortDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        dashSortCol = col;
+        dashSortDir = col === 'name' ? 'asc' : 'desc';
+      }
+      if (currentStats) renderOpponentTable(currentStats, dashSortCol, dashSortDir);
+      updateDashSortHeaders();
+    });
+  });
+
+  // Trend chart toggle
+  document.querySelectorAll('[data-trend]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-trend]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      if (currentStats) drawTrendChart(currentStats, btn.dataset.trend);
+    });
+  });
+
+  // Recent form toggle
+  document.querySelectorAll('[data-form]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-form]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      if (currentStats) renderRecentForm(currentStats, parseInt(btn.dataset.form));
+    });
+  });
+
+  // CSV export
+  document.getElementById('exportBtn').addEventListener('click', () => {
+    if (!currentStats || !rawData) return;
+    const csv = exportToCSV(currentStats, rawData);
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bandai_tcg_stats_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  // H2H modal
+  document.getElementById('h2hClose').addEventListener('click', () => {
+    document.getElementById('h2hModal').classList.remove('active');
+  });
+  document.getElementById('h2hModal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) {
+      e.currentTarget.classList.remove('active');
+    }
+  });
+});
+
+// ── Auth ──
+
+async function getAuthToken() {
+  const tabs = await chrome.tabs.query({ url: 'https://www.bandai-tcg-plus.com/*' });
+  if (tabs.length === 0) return null;
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tabs[0].id },
+      files: ['content.js']
+    });
+  } catch (e) { /* already injected */ }
+
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tabs[0].id },
+      world: 'MAIN',
+      func: () => localStorage.getItem('userToken')
+    });
+    return results?.[0]?.result || null;
+  } catch (e) {
+    console.error('[BandaiTCG] Token extraction failed:', e);
+    return null;
+  }
+}
+
+// ── UI ──
+
+function showStatus(html) {
+  document.getElementById('status').style.display = 'block';
+  document.getElementById('status').innerHTML = html;
+  document.getElementById('dashboard').style.display = 'none';
+}
+
+function showDashboard(data, gameFilterVal = '') {
+  const filtered = gameFilterVal
+    ? data.filter(d => (d.event.game_title_language || d.event.game_title || '') === gameFilterVal)
+    : data;
+
+  currentStats = computeStats(filtered);
+  const s = currentStats;
+
+  // Populate game filter
+  const allGames = [...new Set(data.map(d => d.event.game_title_language || d.event.game_title || 'Unknown'))].sort();
+  const sel = document.getElementById('gameFilter');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">All Games</option>';
+  allGames.forEach(g => {
+    const opt = document.createElement('option');
+    opt.value = g; opt.textContent = g;
+    if (g === cur) opt.selected = true;
+    sel.appendChild(opt);
+  });
+
+  document.getElementById('status').style.display = 'none';
+  document.getElementById('dashboard').style.display = 'block';
+
+  // Summary cards
+  document.getElementById('totalEvents').textContent = s.totalEvents;
+  document.getElementById('totalRounds').textContent = `${s.totalRounds} rounds played`;
+  document.getElementById('winRate').textContent = `${getWinRate(s.totalWins, s.totalLosses, s.totalDraws)}%`;
+  document.getElementById('record').textContent = `${s.totalWins}W - ${s.totalLosses}L - ${s.totalDraws}D`;
+
+  // Streak
+  const streak = s.streaks.current;
+  const streakEl = document.getElementById('currentStreak');
+  if (streak.type === 'win') {
+    streakEl.innerHTML = `<span class="color-green">${streak.count}W</span>`;
+  } else if (streak.type === 'loss') {
+    streakEl.innerHTML = `<span class="color-red">${streak.count}L</span>`;
+  } else if (streak.type === 'draw') {
+    streakEl.textContent = `${streak.count}D`;
+  } else {
+    streakEl.textContent = '-';
+  }
+  document.getElementById('streakDetail').textContent =
+    `Best: ${s.streaks.longestWin}W | Worst: ${s.streaks.longestLoss}L`;
+
+  // Best rank
+  const ranked = s.events.filter(e => e.rank != null);
+  if (ranked.length > 0) {
+    const best = ranked.reduce((a, b) => a.rank <= b.rank ? a : b);
+    document.getElementById('bestRank').textContent = `#${best.rank}`;
+    document.getElementById('bestRankEvent').textContent = truncate(best.title, 28);
+  } else {
+    document.getElementById('bestRank').textContent = '-';
+    document.getElementById('bestRankEvent').textContent = '-';
+  }
+
+  // Opponents
+  document.getElementById('uniqueOpponents').textContent = s.opponentList.length;
+  const repeats = s.opponentList.filter(o => o.eventCount > 1).length;
+  document.getElementById('repeatOpponents').textContent = `${repeats} faced multiple times`;
+
+  // Recent form card
+  const form10 = s.recentForm.last10;
+  const formEl = document.getElementById('recentForm');
+  const formDiff = form10.winRate - s.recentForm.overall;
+  let formColor, arrowClass;
+  if (formDiff > 5) { formColor = 'color-green'; arrowClass = 'form-up'; }
+  else if (formDiff < -5) { formColor = 'color-red'; arrowClass = 'form-down'; }
+  else { formColor = ''; arrowClass = 'form-neutral'; }
+  formEl.className = `value ${formColor}`;
+  formEl.innerHTML = `${form10.winRate.toFixed(0)}%<span class="form-arrow ${arrowClass}">${formDiff > 5 ? '\u2191' : formDiff < -5 ? '\u2193' : '\u2192'}</span>`;
+  document.getElementById('recentFormDetail').textContent =
+    `${form10.wins}W-${form10.losses}L vs ${s.recentForm.overall.toFixed(0)}% overall`;
+
+  // Show export button
+  document.getElementById('exportBtn').style.display = 'inline-block';
+
+  // Charts
+  const activeMode = document.querySelector('[data-trend].active')?.dataset.trend || 'cumulative';
+  drawTrendChart(s, activeMode);
+  drawMonthlyChart(s);
+  drawSizeChart(s);
+  drawDayOfWeekChart(s);
+  drawRoundPositionChart(s);
+
+  // Recent form strip
+  const activeFormN = parseInt(document.querySelector('[data-form].active')?.dataset.form || '10');
+  renderRecentForm(s, activeFormN);
+
+  // Tables
+  renderOpponentTable(s, dashSortCol, dashSortDir);
+  updateDashSortHeaders();
+  renderEventTable(s);
+}
+
+// ── Charts ──
+
+function setupCanvas(canvasId) {
+  const canvas = document.getElementById(canvasId);
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  return { ctx, w: rect.width, h: rect.height };
+}
+
+function drawTrendChart(stats, mode) {
+  const { ctx, w, h } = setupCanvas('trendChart');
+  const pad = { top: 20, right: 20, bottom: 40, left: 45 };
+  const cw = w - pad.left - pad.right;
+  const ch = h - pad.top - pad.bottom;
+
+  let points = [];
+
+  if (mode === 'cumulative') {
+    points = stats.eventTrend.map((e, i) => ({
+      x: i, y: e.cumulativeWinRate, label: formatDateShort(e.date), detail: `${e.cumulativeWinRate.toFixed(1)}%`
+    }));
+  } else if (mode === 'per-event') {
+    points = stats.eventTrend.map((e, i) => ({
+      x: i, y: e.winRate, label: formatDateShort(e.date), detail: `${e.winRate.toFixed(0)}%`
+    }));
+  } else if (mode === 'monthly') {
+    const months = Object.keys(stats.monthlyStats).sort();
+    points = months.map((m, i) => {
+      const s = stats.monthlyStats[m];
+      const wr = (s.wins + s.losses + s.draws) > 0 ? s.wins / (s.wins + s.losses + s.draws) * 100 : 0;
+      const [y, mo] = m.split('-');
+      return { x: i, y: wr, label: `${shortMonth(parseInt(mo))} '${y.slice(2)}`, detail: `${wr.toFixed(1)}%` };
+    });
+  }
+
+  if (points.length === 0) {
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('No data yet', w / 2, h / 2);
+    return;
+  }
+
+  const maxY = 100;
+  const xScale = points.length > 1 ? cw / (points.length - 1) : cw;
+
+  // Grid + labels
+  ctx.strokeStyle = COLORS.grid;
+  ctx.lineWidth = 1;
+  ctx.fillStyle = COLORS.text;
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'right';
+
+  for (let pct = 0; pct <= 100; pct += 25) {
+    const y = pad.top + ch - (pct / maxY) * ch;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(w - pad.right, y);
+    ctx.stroke();
+    ctx.fillText(`${pct}%`, pad.left - 8, y + 4);
+  }
+
+  // 50% reference line
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.setLineDash([4, 4]);
+  const y50 = pad.top + ch - (50 / maxY) * ch;
+  ctx.beginPath();
+  ctx.moveTo(pad.left, y50);
+  ctx.lineTo(w - pad.right, y50);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Line
+  ctx.strokeStyle = COLORS.line;
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+
+  const coords = points.map((p, i) => ({
+    px: pad.left + (points.length > 1 ? i * xScale : cw / 2),
+    py: pad.top + ch - (p.y / maxY) * ch
+  }));
+
+  // Fill under line
+  ctx.beginPath();
+  ctx.moveTo(coords[0].px, pad.top + ch);
+  coords.forEach(c => ctx.lineTo(c.px, c.py));
+  ctx.lineTo(coords[coords.length - 1].px, pad.top + ch);
+  ctx.closePath();
+  ctx.fillStyle = COLORS.fill;
+  ctx.fill();
+
+  // Line stroke
+  ctx.beginPath();
+  coords.forEach((c, i) => i === 0 ? ctx.moveTo(c.px, c.py) : ctx.lineTo(c.px, c.py));
+  ctx.strokeStyle = COLORS.line;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Dots
+  coords.forEach((c, i) => {
+    ctx.beginPath();
+    ctx.arc(c.px, c.py, 3, 0, Math.PI * 2);
+    ctx.fillStyle = COLORS.line;
+    ctx.fill();
+  });
+
+  // X labels (show subset to avoid overlap)
+  ctx.fillStyle = COLORS.text;
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'center';
+  const maxLabels = Math.floor(cw / 60);
+  const step = Math.max(1, Math.ceil(points.length / maxLabels));
+  points.forEach((p, i) => {
+    if (i % step === 0 || i === points.length - 1) {
+      ctx.fillText(p.label, coords[i].px, h - pad.bottom + 16);
+    }
+  });
+
+  // End value label
+  const last = points[points.length - 1];
+  const lastCoord = coords[coords.length - 1];
+  ctx.fillStyle = COLORS.line;
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(last.detail, lastCoord.px + 8, lastCoord.py + 4);
+}
+
+function drawMonthlyChart(stats) {
+  const { ctx, w, h } = setupCanvas('monthlyChart');
+  const pad = { top: 10, right: 10, bottom: 40, left: 35 };
+  const months = Object.keys(stats.monthlyStats).sort();
+
+  if (months.length === 0) {
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('No data yet', w / 2, h / 2);
+    return;
+  }
+
+  const cw = w - pad.left - pad.right;
+  const ch = h - pad.top - pad.bottom;
+  const barWidth = Math.min(40, (cw / months.length) * 0.7);
+  const gap = (cw - barWidth * months.length) / (months.length + 1);
+
+  const maxVal = Math.max(...months.map(m => {
+    const s = stats.monthlyStats[m];
+    return s.wins + s.losses + s.draws;
+  }));
+
+  months.forEach((m, i) => {
+    const s = stats.monthlyStats[m];
+    const total = s.wins + s.losses + s.draws;
+    const x = pad.left + gap + i * (barWidth + gap);
+
+    const wH = (s.wins / maxVal) * ch;
+    const lH = (s.losses / maxVal) * ch;
+    const dH = (s.draws / maxVal) * ch;
+
+    let yPos = pad.top + ch;
+
+    // Wins
+    ctx.fillStyle = COLORS.green;
+    ctx.fillRect(x, yPos - wH, barWidth, wH);
+    yPos -= wH;
+
+    // Draws
+    ctx.fillStyle = COLORS.yellow;
+    ctx.fillRect(x, yPos - dH, barWidth, dH);
+    yPos -= dH;
+
+    // Losses
+    ctx.fillStyle = COLORS.red;
+    ctx.fillRect(x, yPos - lH, barWidth, lH);
+
+    // Win rate above bar
+    const wr = total > 0 ? (s.wins / total * 100).toFixed(0) : '0';
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${wr}%`, x + barWidth / 2, yPos - lH - 4);
+
+    // Month label
+    const [y, mo] = m.split('-');
+    ctx.fillText(`${shortMonth(parseInt(mo))} '${y.slice(2)}`, x + barWidth / 2, h - pad.bottom + 16);
+  });
+}
+
+function drawSizeChart(stats) {
+  const { ctx, w, h } = setupCanvas('sizeChart');
+  const pad = { top: 10, right: 20, bottom: 20, left: 10 };
+
+  // Bucket events by number of rounds
+  const buckets = {};
+  stats.events.forEach(e => {
+    let label;
+    const r = e.totalRounds;
+    if (r <= 3) label = '1-3 rounds';
+    else if (r <= 5) label = '4-5 rounds';
+    else if (r <= 7) label = '6-7 rounds';
+    else label = '8+ rounds';
+
+    if (!buckets[label]) buckets[label] = { wins: 0, losses: 0, draws: 0, events: 0 };
+    buckets[label].wins += e.wins;
+    buckets[label].losses += e.losses;
+    buckets[label].draws += e.draws;
+    buckets[label].events++;
+  });
+
+  const order = ['1-3 rounds', '4-5 rounds', '6-7 rounds', '8+ rounds'];
+  const labels = order.filter(l => buckets[l]);
+
+  if (labels.length === 0) {
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('No data yet', w / 2, h / 2);
+    return;
+  }
+
+  const cw = w - pad.left - pad.right;
+  const ch = h - pad.top - pad.bottom;
+  const rowH = Math.min(36, ch / labels.length);
+
+  labels.forEach((label, i) => {
+    const b = buckets[label];
+    const total = b.wins + b.losses + b.draws;
+    const wr = total > 0 ? b.wins / total : 0;
+    const lr = total > 0 ? b.losses / total : 0;
+    const y = pad.top + i * rowH + rowH * 0.2;
+    const barH = rowH * 0.45;
+    const maxBarW = cw * 0.55;
+    const labelX = pad.left;
+    const barX = pad.left + cw * 0.28;
+
+    // Label
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '12px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, labelX, y + barH / 2 + 4);
+
+    // Bar background
+    ctx.fillStyle = COLORS.grid;
+    ctx.fillRect(barX, y, maxBarW, barH);
+
+    // Win portion
+    ctx.fillStyle = COLORS.green;
+    ctx.fillRect(barX, y, maxBarW * wr, barH);
+
+    // Loss portion (from right)
+    ctx.fillStyle = COLORS.red;
+    ctx.fillRect(barX + maxBarW * wr, y, maxBarW * lr, barH);
+
+    // Win rate text
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${(wr * 100).toFixed(0)}% (${b.events} events)`, barX + maxBarW + 8, y + barH / 2 + 4);
+  });
+}
+
+// ── Day of Week Chart ──
+
+function drawDayOfWeekChart(stats) {
+  const { ctx, w, h } = setupCanvas('dayOfWeekChart');
+  const pad = { top: 10, right: 10, bottom: 40, left: 35 };
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const data = days.map(d => stats.dayOfWeek[d]);
+  const hasData = data.some(d => d.wins + d.losses + d.draws > 0);
+
+  if (!hasData) {
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('No data yet', w / 2, h / 2);
+    return;
+  }
+
+  const cw = w - pad.left - pad.right;
+  const ch = h - pad.top - pad.bottom;
+  const maxVal = Math.max(...data.map(d => d.wins + d.losses + d.draws));
+  const barWidth = Math.min(40, (cw / days.length) * 0.7);
+  const gap = (cw - barWidth * days.length) / (days.length + 1);
+
+  days.forEach((day, i) => {
+    const d = data[i];
+    const total = d.wins + d.losses + d.draws;
+    if (total === 0) return;
+
+    const x = pad.left + gap + i * (barWidth + gap);
+    const wH = (d.wins / maxVal) * ch;
+    const lH = (d.losses / maxVal) * ch;
+    const dH = (d.draws / maxVal) * ch;
+
+    let yPos = pad.top + ch;
+
+    ctx.fillStyle = COLORS.green;
+    ctx.fillRect(x, yPos - wH, barWidth, wH);
+    yPos -= wH;
+
+    ctx.fillStyle = COLORS.yellow;
+    ctx.fillRect(x, yPos - dH, barWidth, dH);
+    yPos -= dH;
+
+    ctx.fillStyle = COLORS.red;
+    ctx.fillRect(x, yPos - lH, barWidth, lH);
+
+    // Win rate above bar
+    const wr = total > 0 ? (d.wins / total * 100).toFixed(0) : '0';
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${wr}%`, x + barWidth / 2, yPos - lH - 4);
+
+    // Day label
+    ctx.fillText(day, x + barWidth / 2, h - pad.bottom + 16);
+
+    // Event count
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.font = '9px sans-serif';
+    ctx.fillText(`${d.events}ev`, x + barWidth / 2, h - pad.bottom + 28);
+  });
+}
+
+// ── Round Position Chart ──
+
+function drawRoundPositionChart(stats) {
+  const { ctx, w, h } = setupCanvas('roundPositionChart');
+  const pad = { top: 10, right: 20, bottom: 20, left: 10 };
+  const labels = ['Round 1', 'Round 2', 'Round 3', 'Rounds 4+'];
+  const data = labels.map(l => stats.roundPosition[l]);
+  const hasData = data.some(d => d.wins + d.losses + d.draws > 0);
+
+  if (!hasData) {
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('No data yet', w / 2, h / 2);
+    return;
+  }
+
+  const cw = w - pad.left - pad.right;
+  const ch = h - pad.top - pad.bottom;
+  const rowH = Math.min(40, ch / labels.length);
+
+  labels.forEach((label, i) => {
+    const d = data[i];
+    const total = d.wins + d.losses + d.draws;
+    if (total === 0) return;
+
+    const wr = d.wins / total;
+    const lr = d.losses / total;
+    const y = pad.top + i * rowH + rowH * 0.2;
+    const barH = rowH * 0.45;
+    const maxBarW = cw * 0.5;
+    const labelX = pad.left;
+    const barX = pad.left + cw * 0.25;
+
+    // Label
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '12px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, labelX, y + barH / 2 + 4);
+
+    // Bar background
+    ctx.fillStyle = COLORS.grid;
+    ctx.fillRect(barX, y, maxBarW, barH);
+
+    // Win portion
+    ctx.fillStyle = COLORS.green;
+    ctx.fillRect(barX, y, maxBarW * wr, barH);
+
+    // Loss portion
+    ctx.fillStyle = COLORS.red;
+    ctx.fillRect(barX + maxBarW * wr, y, maxBarW * lr, barH);
+
+    // Stats text
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${(wr * 100).toFixed(0)}% (${d.wins}W-${d.losses}L${d.draws ? '-'+d.draws+'D' : ''})`, barX + maxBarW + 8, y + barH / 2 + 4);
+  });
+}
+
+// ── Recent Form Visualization ──
+
+function renderRecentForm(stats, n) {
+  const strip = document.getElementById('recentFormStrip');
+  strip.innerHTML = '';
+
+  const results = stats.recentForm.recentResults.slice(-n);
+  results.forEach((r, i) => {
+    const dot = document.createElement('div');
+    dot.className = `form-dot form-dot-${r}`;
+    dot.textContent = r === 'win' ? 'W' : r === 'loss' ? 'L' : 'D';
+    dot.title = `Match ${results.length - i} ago`;
+    strip.appendChild(dot);
+  });
+
+  // Comparison text
+  const comp = document.getElementById('formComparison');
+  const form = n === 20 ? stats.recentForm.last20 : n === 10 ? stats.recentForm.last10 : stats.recentForm.last5;
+  const diff = form.winRate - stats.recentForm.overall;
+  const arrow = diff > 0 ? '\u2191' : diff < 0 ? '\u2193' : '\u2192';
+  const color = diff > 5 ? 'var(--green)' : diff < -5 ? 'var(--red)' : 'var(--text-dim)';
+  comp.innerHTML = `Last ${n}: <strong style="color:${color}">${form.winRate.toFixed(1)}% ${arrow}</strong> (${form.wins}W-${form.losses}L-${form.draws}D) vs <strong>${stats.recentForm.overall.toFixed(1)}%</strong> overall`;
+}
+
+// ── H2H Modal ──
+
+function showH2HModal(oppId, oppName) {
+  if (!currentStats) return;
+  const timeline = currentStats.h2hTimeline[oppId] || [];
+  if (timeline.length === 0) return;
+
+  const modal = document.getElementById('h2hModal');
+  document.getElementById('h2hTitle').textContent = `vs ${oppName}`;
+
+  // Summary
+  const wins = timeline.filter(m => m.result === 'win').length;
+  const losses = timeline.filter(m => m.result === 'loss').length;
+  const draws = timeline.length - wins - losses;
+  const wr = timeline.length > 0 ? (wins / timeline.length * 100).toFixed(0) : 0;
+  document.getElementById('h2hSummary').innerHTML = `
+    <span class="tag tag-win">${wins}W</span>
+    <span class="tag tag-loss">${losses}L</span>
+    ${draws ? `<span class="tag tag-draw">${draws}D</span>` : ''}
+    <span style="margin-left:8px;color:${wins >= losses ? 'var(--green)' : 'var(--red)'};font-weight:600">${wr}% win rate</span>
+    <span style="color:var(--text-dim);margin-left:8px;">${timeline.length} total matches</span>
+  `;
+
+  // Match list
+  const container = document.getElementById('h2hMatches');
+  container.innerHTML = '';
+  [...timeline].reverse().forEach(m => {
+    const div = document.createElement('div');
+    div.className = 'h2h-match';
+    const rClass = m.result === 'win' ? 'h2h-win' : m.result === 'loss' ? 'h2h-loss' : 'h2h-draw';
+    const rLabel = m.result === 'win' ? 'W' : m.result === 'loss' ? 'L' : 'D';
+    div.innerHTML = `
+      <div class="h2h-result ${rClass}">${rLabel}</div>
+      <div class="h2h-info">
+        <div class="h2h-event">${esc(truncate(m.event, 45))}${m.round ? ` (R${m.round})` : ''}</div>
+        <div class="h2h-date">${formatDateShort(m.date)}</div>
+      </div>
+    `;
+    container.appendChild(div);
+  });
+
+  modal.classList.add('active');
+}
+
+// ── Tables ──
+
+function renderOpponentTable(stats, sortBy = 'matches', sortDir = 'desc') {
+  const tbody = document.getElementById('opponentTable');
+  tbody.innerHTML = '';
+
+  let list = [...stats.opponentList];
+  const dir = sortDir === 'asc' ? 1 : -1;
+
+  if (sortBy === 'name') {
+    list.sort((a, b) => dir * a.name.localeCompare(b.name));
+  } else if (sortBy === 'matches') {
+    list.sort((a, b) => dir * (a.totalMatches - b.totalMatches));
+  } else if (sortBy === 'winrate') {
+    list.sort((a, b) => dir * (a.winRate - b.winRate));
+  } else if (sortBy === 'events') {
+    list.sort((a, b) => dir * (a.eventCount - b.eventCount));
+  }
+
+  list.slice(0, 50).forEach((opp, i) => {
+    const tr = document.createElement('tr');
+    tr.className = 'clickable-row';
+    tr.innerHTML = `
+      <td style="color:var(--text-dim);font-weight:600">${i + 1}</td>
+      <td>
+        <span class="opp-name">${esc(opp.name)}</span>
+        ${opp.id !== opp.name ? `<br><span class="opp-id">${esc(opp.id)}</span>` : ''}
+      </td>
+      <td>${opp.totalMatches}</td>
+      <td>
+        <span class="tag tag-win">${opp.wins}W</span>
+        <span class="tag tag-loss">${opp.losses}L</span>
+        ${opp.draws ? `<span class="tag tag-draw">${opp.draws}D</span>` : ''}
+      </td>
+      <td style="color:${opp.winRate >= 50 ? 'var(--green)' : 'var(--red)'}">${opp.winRate.toFixed(0)}%</td>
+      <td>${opp.eventCount}</td>
+    `;
+    tr.addEventListener('click', () => showH2HModal(opp.id, opp.name));
+    tbody.appendChild(tr);
+  });
+
+  if (list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-msg">No opponent data</td></tr>';
+  }
+}
+
+function updateDashSortHeaders() {
+  document.querySelectorAll('th.sortable-dash').forEach(th => {
+    th.classList.remove('sort-asc', 'sort-desc');
+    if (th.dataset.sort === dashSortCol) {
+      th.classList.add(dashSortDir === 'asc' ? 'sort-asc' : 'sort-desc');
+    }
+  });
+}
+
+function renderEventTable(stats) {
+  const tbody = document.getElementById('eventTable');
+  tbody.innerHTML = '';
+
+  stats.events.forEach(evt => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="white-space:nowrap;color:var(--text-dim)">${formatDateShort(evt.date)}</td>
+      <td title="${esc(evt.title)}">${esc(truncate(evt.title, 30))}</td>
+      <td>
+        <span class="tag tag-win">${evt.wins}W</span>
+        <span class="tag tag-loss">${evt.losses}L</span>
+        ${evt.draws ? `<span class="tag tag-draw">${evt.draws}D</span>` : ''}
+      </td>
+      <td style="color:${evt.winRate >= 50 ? 'var(--green)' : 'var(--red)'}">${evt.winRate.toFixed(0)}%</td>
+      <td class="rank">${evt.rank != null ? '#' + evt.rank : '-'}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  if (stats.events.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No events</td></tr>';
+  }
+}
+
+// ── Helpers ──
+
+function truncate(s, n) { return !s ? '' : s.length > n ? s.slice(0, n) + '...' : s; }
+
+function formatDateShort(d) {
+  if (!d) return '-';
+  try {
+    return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
+  } catch { return d.slice(0, 10); }
+}
+
+function shortMonth(n) {
+  return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][n - 1] || '?';
+}
+
+function esc(s) {
+  const d = document.createElement('div');
+  d.textContent = s || '';
+  return d.innerHTML;
+}

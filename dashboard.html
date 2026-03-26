@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Bandai TCG Stats</title>
+  <style>
+    :root {
+      --bg: #0b0b14;
+      --surface: #141422;
+      --surface2: #1c1c32;
+      --border: #2a2a44;
+      --accent: #e94560;
+      --text: #e8e8f0;
+      --text-dim: #7a7a9a;
+      --green: #4ecca3;
+      --red: #e94560;
+      --yellow: #f5c542;
+      --blue: #4a9eff;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    /* Top bar */
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .topbar h1 { font-size: 18px; font-weight: 600; }
+    .topbar h1 span { color: var(--accent); }
+
+    .topbar-actions { display: flex; gap: 10px; align-items: center; }
+
+    .btn {
+      background: var(--accent);
+      color: white;
+      border: none;
+      padding: 8px 18px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      transition: opacity 0.15s;
+    }
+    .btn:hover { opacity: 0.85; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    select {
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    /* Layout */
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 24px 32px;
+    }
+
+    /* Status */
+    #status {
+      text-align: center;
+      padding: 80px 20px;
+      color: var(--text-dim);
+    }
+    #status p { margin-top: 12px; }
+    .spinner {
+      display: inline-block;
+      width: 28px; height: 28px;
+      border: 3px solid var(--surface2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #dashboard { display: none; }
+
+    /* Summary row */
+    .summary {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+
+    .stat-card .label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--text-dim);
+      margin-bottom: 6px;
+    }
+
+    .stat-card .value {
+      font-size: 28px;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    .stat-card .detail {
+      font-size: 12px;
+      color: var(--text-dim);
+      margin-top: 4px;
+    }
+
+    .color-green { color: var(--green); }
+    .color-red { color: var(--red); }
+    .color-blue { color: var(--blue); }
+    .color-yellow { color: var(--yellow); }
+
+    /* Grid layout for charts */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+
+    .panel-full {
+      margin-bottom: 16px;
+    }
+
+    .panel-title {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .panel-title .controls {
+      display: flex;
+      gap: 6px;
+    }
+
+    .pill {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .pill:hover { border-color: var(--text-dim); }
+    .pill.active { background: var(--accent); border-color: var(--accent); color: white; }
+
+    /* Canvas charts */
+    canvas {
+      width: 100%;
+      display: block;
+    }
+
+    /* Tables */
+    table { width: 100%; border-collapse: collapse; }
+
+    th {
+      text-align: left;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-dim);
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    td {
+      padding: 8px 10px;
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+      font-size: 13px;
+    }
+
+    tr:hover td { background: rgba(255,255,255,0.015); }
+
+    .tag {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: monospace;
+    }
+    .tag-win { background: rgba(78, 204, 163, 0.12); color: var(--green); }
+    .tag-loss { background: rgba(233, 69, 96, 0.12); color: var(--red); }
+    .tag-draw { background: rgba(245, 197, 66, 0.12); color: var(--yellow); }
+
+    .opp-name { font-weight: 500; }
+    .opp-id { font-size: 10px; color: var(--text-dim); }
+
+    .rank { color: var(--yellow); font-weight: 700; }
+
+    .table-scroll {
+      max-height: 400px;
+      overflow-y: auto;
+    }
+
+    .empty-msg {
+      text-align: center;
+      color: var(--text-dim);
+      padding: 30px;
+    }
+
+    /* Streak badge */
+    .streak-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    /* Form result dots */
+    .form-dot {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      font-family: monospace;
+    }
+    .form-dot-win { background: rgba(78, 204, 163, 0.18); color: var(--green); }
+    .form-dot-loss { background: rgba(233, 69, 96, 0.18); color: var(--red); }
+    .form-dot-draw { background: rgba(245, 197, 66, 0.18); color: var(--yellow); }
+
+    /* Form arrow indicator */
+    .form-arrow { font-size: 14px; margin-left: 4px; }
+    .form-up { color: var(--green); }
+    .form-down { color: var(--red); }
+    .form-neutral { color: var(--text-dim); }
+
+    /* H2H Modal */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.7);
+      z-index: 100;
+      justify-content: center;
+      align-items: center;
+    }
+    .modal-overlay.active { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      max-width: 600px;
+      width: 90%;
+      max-height: 80vh;
+      overflow-y: auto;
+    }
+    .modal-title {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-close {
+      background: none;
+      border: none;
+      color: var(--text-dim);
+      font-size: 20px;
+      cursor: pointer;
+      padding: 4px 8px;
+    }
+    .modal-close:hover { color: var(--text); }
+    .h2h-match {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+    }
+    .h2h-result {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .h2h-win { background: rgba(78, 204, 163, 0.15); color: var(--green); }
+    .h2h-loss { background: rgba(233, 69, 96, 0.15); color: var(--red); }
+    .h2h-draw { background: rgba(245, 197, 66, 0.15); color: var(--yellow); }
+    .h2h-info { flex: 1; }
+    .h2h-event { font-size: 13px; }
+    .h2h-date { font-size: 11px; color: var(--text-dim); }
+
+    /* Clickable opponent row */
+    tr.clickable-row { cursor: pointer; }
+    tr.clickable-row:hover td { background: rgba(233, 69, 96, 0.06); }
+
+    /* Sortable column headers */
+    th.sortable-dash { cursor: pointer; user-select: none; }
+    th.sortable-dash:hover { color: var(--text); }
+    th.sortable-dash.sort-asc::after { content: ' \u25B2'; font-size: 8px; }
+    th.sortable-dash.sort-desc::after { content: ' \u25BC'; font-size: 8px; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <h1><span>Bandai TCG</span> Tournament Dashboard</h1>
+    <div class="topbar-actions">
+      <select id="gameFilter"><option value="">All Games</option></select>
+      <button class="btn" id="exportBtn" style="background:var(--surface2);display:none;">Export CSV</button>
+      <button class="btn" id="fullRefreshBtn" style="background:var(--surface2);font-size:11px;padding:8px 12px;" title="Re-download all events from scratch">Full Refresh</button>
+      <button class="btn" id="fetchBtn">Fetch Data</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <div id="status">
+      <p>Click <strong>Fetch Data</strong> while you have <strong>bandai-tcg-plus.com</strong> open in another tab.</p>
+      <p style="font-size:12px;margin-top:8px;">Make sure you're logged in.</p>
+    </div>
+
+    <div id="dashboard">
+      <!-- Summary -->
+      <div class="summary">
+        <div class="stat-card">
+          <div class="label">Events Played</div>
+          <div class="value" id="totalEvents">0</div>
+          <div class="detail" id="totalRounds">0 rounds played</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">Overall Win Rate</div>
+          <div class="value color-green" id="winRate">0%</div>
+          <div class="detail" id="record">0W - 0L - 0D</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">Current Streak</div>
+          <div class="value" id="currentStreak">-</div>
+          <div class="detail" id="streakDetail">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">Best Finish</div>
+          <div class="value color-yellow" id="bestRank">-</div>
+          <div class="detail" id="bestRankEvent">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">Unique Opponents</div>
+          <div class="value color-blue" id="uniqueOpponents">0</div>
+          <div class="detail" id="repeatOpponents">0 faced multiple times</div>
+        </div>
+        <div class="stat-card">
+          <div class="label">Recent Form (Last 10)</div>
+          <div class="value" id="recentForm">-</div>
+          <div class="detail" id="recentFormDetail">-</div>
+        </div>
+      </div>
+
+      <!-- Win Rate Trend -->
+      <div class="panel panel-full">
+        <div class="panel-title">
+          <span>Win Rate Trend</span>
+          <div class="controls">
+            <button class="pill active" data-trend="cumulative">Cumulative</button>
+            <button class="pill" data-trend="per-event">Per Event</button>
+            <button class="pill" data-trend="monthly">Monthly</button>
+          </div>
+        </div>
+        <canvas id="trendChart" height="220"></canvas>
+      </div>
+
+      <!-- Two column: Monthly breakdown + Event History -->
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-title">
+            <span>Monthly Breakdown</span>
+          </div>
+          <canvas id="monthlyChart" height="200"></canvas>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>Win Rate by Event Size</span>
+          </div>
+          <canvas id="sizeChart" height="200"></canvas>
+        </div>
+      </div>
+
+      <!-- Recent Form + Day of Week + Round Position -->
+      <div class="panel panel-full">
+        <div class="panel-title">
+          <span>Recent Match Results</span>
+          <div class="controls">
+            <button class="pill active" data-form="10">Last 10</button>
+            <button class="pill" data-form="20">Last 20</button>
+          </div>
+        </div>
+        <div id="recentFormStrip" style="display:flex;gap:4px;flex-wrap:wrap;padding:8px 0;"></div>
+        <div id="formComparison" style="font-size:12px;color:var(--text-dim);margin-top:8px;"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-title"><span>Day of Week Performance</span></div>
+          <canvas id="dayOfWeekChart" height="200"></canvas>
+        </div>
+        <div class="panel">
+          <div class="panel-title"><span>Performance by Round Position</span></div>
+          <canvas id="roundPositionChart" height="200"></canvas>
+        </div>
+      </div>
+
+      <!-- Opponents & Events -->
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-title">
+            <span>Opponents</span>
+          </div>
+          <div class="table-scroll">
+            <table id="opponentTableWrapper">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th class="sortable-dash" data-sort="name">Opponent</th>
+                  <th class="sortable-dash" data-sort="matches">Games</th>
+                  <th>Record</th>
+                  <th class="sortable-dash" data-sort="winrate">Win%</th>
+                  <th class="sortable-dash" data-sort="events">Meets</th>
+                </tr>
+              </thead>
+              <tbody id="opponentTable"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">Event History</div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th>Date</th><th>Event</th><th>Record</th><th>Win%</th><th>Rank</th></tr>
+              </thead>
+              <tbody id="eventTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- H2H Modal -->
+  <div class="modal-overlay" id="h2hModal">
+    <div class="modal">
+      <div class="modal-title">
+        <span id="h2hTitle">Head-to-Head</span>
+        <button class="modal-close" id="h2hClose">&times;</button>
+      </div>
+      <div id="h2hSummary" style="margin-bottom:14px;"></div>
+      <div id="h2hMatches"></div>
+    </div>
+  </div>
+
+  <script src="db.js"></script>
+  <script src="api.js"></script>
+  <script src="stats.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

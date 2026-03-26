@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Bandai TCG Tournament Stats",
+  "version": "1.0.0",
+  "description": "Analyze your Bandai TCG tournament performance with detailed stats and charts",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": [
+    "https://api.bandai-tcg-plus.com/*",
+    "https://www.bandai-tcg-plus.com/*"
+  ],
+  "action": {
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.bandai-tcg-plus.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["page_script.js"],
+      "matches": ["https://www.bandai-tcg-plus.com/*"]
+    }
+  ]
+}
