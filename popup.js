@@ -90,6 +90,11 @@ document.addEventListener('DOMContentLoaded', () => {
     showDashboard(rawData, gameFilter.value);
   });
 
+  // Opponent search
+  document.getElementById('opponentSearch').addEventListener('input', () => {
+    if (currentStats) renderOpponentTable(currentStats, currentSortCol, currentSortDir);
+  });
+
   // Opponent sort
   opponentSort.addEventListener('change', () => {
     if (!currentStats) return;
@@ -137,6 +142,13 @@ document.addEventListener('DOMContentLoaded', () => {
       if (currentStats) renderOpponentTable(currentStats, currentSortCol, currentSortDir);
       updateSortHeaders();
     });
+  });
+
+  // Modal close handlers
+  ['h2hModal', 'eventModal'].forEach(id => {
+    const overlay = document.getElementById(id);
+    overlay.querySelector('.modal-close').addEventListener('click', () => overlay.classList.remove('active'));
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.classList.remove('active'); });
   });
 });
 
@@ -253,6 +265,9 @@ function showDashboard(data, gameFilter = '') {
   // Day of week mini
   renderDayOfWeekMini(stats);
 
+  // Tags
+  renderPlayerTags(stats);
+
   // Tables
   renderOpponentTable(stats, currentSortCol, currentSortDir);
   renderEventTable(stats);
@@ -334,8 +349,11 @@ function renderOpponentTable(stats, sortBy = 'matches', sortDir = 'desc') {
   const tbody = document.getElementById('opponentTable');
   tbody.innerHTML = '';
 
+  const query = (document.getElementById('opponentSearch')?.value || '').toLowerCase().trim();
   let opponents = [...stats.opponentList];
-
+  if (query) {
+    opponents = opponents.filter(o => o.name.toLowerCase().includes(query) || o.id.toLowerCase().includes(query));
+  }
   const dir = sortDir === 'asc' ? 1 : -1;
   if (sortBy === 'name') {
     opponents.sort((a, b) => dir * a.name.localeCompare(b.name));
@@ -349,8 +367,9 @@ function renderOpponentTable(stats, sortBy = 'matches', sortDir = 'desc') {
     opponents.sort((a, b) => dir * (a.eventCount - b.eventCount));
   }
 
-  opponents.slice(0, 50).forEach(opp => {
+  opponents.forEach(opp => {
     const tr = document.createElement('tr');
+    tr.className = 'clickable-row';
     tr.innerHTML = `
       <td>${escHtml(opp.name)}${opp.id !== opp.name ? `<br><span style="font-size:10px;color:var(--text-dim)">${escHtml(opp.id)}</span>` : ''}</td>
       <td>${opp.totalMatches}</td>
@@ -362,6 +381,7 @@ function renderOpponentTable(stats, sortBy = 'matches', sortDir = 'desc') {
       <td style="color:${opp.winRate >= 50 ? 'var(--green)' : 'var(--red)'}">${opp.winRate.toFixed(0)}%</td>
       <td>${opp.eventCount}</td>
     `;
+    tr.addEventListener('click', () => showH2HPopup(opp.id, opp.name));
     tbody.appendChild(tr);
   });
 
@@ -386,6 +406,7 @@ function renderEventTable(stats) {
   stats.events.forEach(evt => {
     const wr = getWinRate(evt.wins, evt.losses, evt.draws);
     const tr = document.createElement('tr');
+    tr.className = 'clickable-event';
     tr.innerHTML = `
       <td style="white-space:nowrap;color:var(--text-dim)">${formatDate(evt.date)}</td>
       <td title="${escHtml(evt.title)}">${escHtml(truncate(evt.title, 35))}</td>
@@ -397,6 +418,7 @@ function renderEventTable(stats) {
       <td style="color:${wr >= 50 ? 'var(--green)' : 'var(--red)'}">${wr}%</td>
       <td class="rank">${evt.rank != null ? '#' + evt.rank : '-'}</td>
     `;
+    tr.addEventListener('click', () => showEventPopup(evt));
     tbody.appendChild(tr);
   });
 
@@ -486,4 +508,106 @@ function escHtml(str) {
   const div = document.createElement('div');
   div.textContent = str || '';
   return div.innerHTML;
+}
+
+function renderPlayerTags(stats) {
+  const container = document.getElementById('playerTags');
+  const section = document.getElementById('tagsSection');
+  container.innerHTML = '';
+
+  const tags = stats.playerTags || [];
+  if (tags.length === 0) {
+    section.style.display = 'none';
+    return;
+  }
+
+  section.style.display = '';
+  tags.forEach(tag => {
+    const el = document.createElement('div');
+    el.className = 'player-tag';
+    el.innerHTML = `<span class="tag-icon">${tag.icon}</span><span style="color:${tag.color}">${tag.label}</span><span class="tag-tooltip">${escHtml(tag.desc)}</span>`;
+    container.appendChild(el);
+  });
+}
+
+function showH2HPopup(oppId, oppName) {
+  if (!currentStats) return;
+  const timeline = currentStats.h2hTimeline[oppId] || [];
+  if (timeline.length === 0) return;
+
+  document.getElementById('h2hTitle').textContent = `vs ${escHtml(oppName)}`;
+
+  const wins = timeline.filter(m => m.result === 'win').length;
+  const losses = timeline.filter(m => m.result === 'loss').length;
+  const draws = timeline.length - wins - losses;
+  const wr = (wins / timeline.length * 100).toFixed(0);
+
+  document.getElementById('h2hSummary').innerHTML = `
+    <span class="tag tag-win">${wins}W</span>
+    <span class="tag tag-loss">${losses}L</span>
+    ${draws ? `<span class="tag tag-draw">${draws}D</span>` : ''}
+    <span style="margin-left:6px;color:${wins >= losses ? 'var(--green)' : 'var(--red)'};font-weight:600">${wr}%</span>
+    <span style="color:var(--text-dim);margin-left:6px;font-size:11px">${timeline.length} matches</span>
+  `;
+
+  const container = document.getElementById('h2hMatches');
+  container.innerHTML = '';
+  [...timeline].reverse().forEach(m => {
+    const div = document.createElement('div');
+    div.className = 'modal-match';
+    const cls = m.result === 'win' ? 'mr-win' : m.result === 'loss' ? 'mr-loss' : 'mr-draw';
+    const lbl = m.result === 'win' ? 'W' : m.result === 'loss' ? 'L' : 'D';
+    div.innerHTML = `
+      <div class="modal-result ${cls}">${lbl}</div>
+      <div class="modal-info">${escHtml(truncate(m.event, 40))}${m.round ? ` (R${m.round})` : ''}
+        <div class="modal-sub">${formatDate(m.date)}</div>
+      </div>
+    `;
+    container.appendChild(div);
+  });
+
+  document.getElementById('h2hModal').classList.add('active');
+}
+
+function showEventPopup(evt) {
+  if (!currentStats) return;
+  const rounds = currentStats.eventRounds[evt.id] || [];
+
+  document.getElementById('eventModalTitle').textContent = truncate(evt.title, 40);
+
+  const wrColor = evt.winRate >= 50 ? 'var(--green)' : 'var(--red)';
+  document.getElementById('eventModalSummary').innerHTML = `
+    <div style="margin-bottom:6px;color:var(--text-dim);font-size:11px">${formatDate(evt.date)}${evt.rank != null ? ` \u2022 Rank #${evt.rank}` : ''}</div>
+    <span class="tag tag-win">${evt.wins}W</span>
+    <span class="tag tag-loss">${evt.losses}L</span>
+    ${evt.draws ? `<span class="tag tag-draw">${evt.draws}D</span>` : ''}
+    <span style="margin-left:6px;color:${wrColor};font-weight:600">${evt.winRate.toFixed(0)}%</span>
+  `;
+
+  const container = document.getElementById('eventModalRounds');
+  container.innerHTML = '';
+
+  if (rounds.length === 0) {
+    container.innerHTML = '<div style="color:var(--text-dim);padding:10px;font-size:11px;">No round data</div>';
+  } else {
+    rounds.forEach(r => {
+      const div = document.createElement('div');
+      div.className = 'modal-match';
+      let cls, lbl;
+      if (r.isBye) { cls = ''; lbl = 'BYE'; }
+      else if (r.result === 'win') { cls = 'mr-win'; lbl = 'W'; }
+      else if (r.result === 'loss') { cls = 'mr-loss'; lbl = 'L'; }
+      else { cls = 'mr-draw'; lbl = 'D'; }
+
+      div.innerHTML = `
+        <div class="modal-result ${cls}" ${r.isBye ? 'style="background:var(--surface2);color:var(--text-dim)"' : ''}>${lbl}</div>
+        <div class="modal-info">R${r.round || '?'} vs ${escHtml(r.opponents)}
+          <div class="modal-sub">${r.isBye ? 'Bye' : `Game score: ${r.winCount}-${r.loseCount}`}</div>
+        </div>
+      `;
+      container.appendChild(div);
+    });
+  }
+
+  document.getElementById('eventModal').classList.add('active');
 }

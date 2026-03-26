@@ -142,6 +142,7 @@
       grid-template-columns: 1fr 1fr;
       gap: 16px;
       margin-bottom: 16px;
+      align-items: start;
     }
 
     .panel {
@@ -186,6 +187,7 @@
     canvas {
       width: 100%;
       display: block;
+      cursor: pointer;
     }
 
     /* Tables */
@@ -250,15 +252,15 @@
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
-    /* Form result dots */
+    /* Form result dots — 10 per row */
     .form-dot {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 28px;
-      height: 28px;
-      border-radius: 6px;
-      font-size: 10px;
+      width: calc(10% - 6px);
+      height: 36px;
+      border-radius: 8px;
+      font-size: 13px;
       font-weight: 700;
       font-family: monospace;
     }
@@ -344,6 +346,54 @@
     th.sortable-dash:hover { color: var(--text); }
     th.sortable-dash.sort-asc::after { content: ' \u25B2'; font-size: 8px; }
     th.sortable-dash.sort-desc::after { content: ' \u25BC'; font-size: 8px; }
+
+    /* Player tags */
+    .player-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface2);
+      cursor: default;
+      position: relative;
+    }
+    .player-tag .tag-icon { font-size: 15px; }
+    .player-tag .tag-label { white-space: nowrap; }
+    .player-tag .tag-tooltip {
+      display: none;
+      position: absolute;
+      bottom: calc(100% + 8px);
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 400;
+      white-space: nowrap;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .player-tag .tag-tooltip::after {
+      content: '';
+      position: absolute;
+      top: 100%;
+      left: 50%;
+      transform: translateX(-50%);
+      border: 5px solid transparent;
+      border-top-color: var(--border);
+    }
+    .player-tag:hover .tag-tooltip { display: block; }
+
+    /* Clickable event rows */
+    tr.clickable-event { cursor: pointer; }
+    tr.clickable-event:hover td { background: rgba(74, 158, 255, 0.06); }
   </style>
 </head>
 <body>
@@ -398,57 +448,23 @@
         </div>
       </div>
 
-      <!-- Win Rate Trend -->
-      <div class="panel panel-full">
-        <div class="panel-title">
-          <span>Win Rate Trend</span>
-          <div class="controls">
-            <button class="pill active" data-trend="cumulative">Cumulative</button>
-            <button class="pill" data-trend="per-event">Per Event</button>
-            <button class="pill" data-trend="monthly">Monthly</button>
-          </div>
-        </div>
-        <canvas id="trendChart" height="220"></canvas>
-      </div>
-
-      <!-- Two column: Monthly breakdown + Event History -->
+      <!-- Recent Form + Achievements -->
       <div class="grid-2">
         <div class="panel">
           <div class="panel-title">
-            <span>Monthly Breakdown</span>
+            <span>Recent Match Results</span>
+            <div class="controls">
+              <button class="pill active" data-form="10">Last 10</button>
+              <button class="pill" data-form="20">Last 20</button>
+            </div>
           </div>
-          <canvas id="monthlyChart" height="200"></canvas>
+          <div id="recentFormStrip" style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 0;"></div>
+          <div id="formComparison" style="font-size:12px;color:var(--text-dim);margin-top:8px;"></div>
         </div>
 
-        <div class="panel">
-          <div class="panel-title">
-            <span>Win Rate by Event Size</span>
-          </div>
-          <canvas id="sizeChart" height="200"></canvas>
-        </div>
-      </div>
-
-      <!-- Recent Form + Day of Week + Round Position -->
-      <div class="panel panel-full">
-        <div class="panel-title">
-          <span>Recent Match Results</span>
-          <div class="controls">
-            <button class="pill active" data-form="10">Last 10</button>
-            <button class="pill" data-form="20">Last 20</button>
-          </div>
-        </div>
-        <div id="recentFormStrip" style="display:flex;gap:4px;flex-wrap:wrap;padding:8px 0;"></div>
-        <div id="formComparison" style="font-size:12px;color:var(--text-dim);margin-top:8px;"></div>
-      </div>
-
-      <div class="grid-2">
-        <div class="panel">
-          <div class="panel-title"><span>Day of Week Performance</span></div>
-          <canvas id="dayOfWeekChart" height="200"></canvas>
-        </div>
-        <div class="panel">
-          <div class="panel-title"><span>Performance by Round Position</span></div>
-          <canvas id="roundPositionChart" height="200"></canvas>
+        <div class="panel" id="tagsPanel" style="display:none;">
+          <div class="panel-title"><span>Achievements</span></div>
+          <div id="playerTags" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
         </div>
       </div>
 
@@ -457,6 +473,7 @@
         <div class="panel">
           <div class="panel-title">
             <span>Opponents</span>
+            <input type="text" id="opponentSearch" placeholder="Search..." style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:4px 10px;border-radius:6px;font-size:12px;width:140px;outline:none;">
           </div>
           <div class="table-scroll">
             <table id="opponentTableWrapper">
@@ -487,6 +504,44 @@
           </div>
         </div>
       </div>
+
+      <!-- Win Rate Trend + Day of Week -->
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-title">
+            <span>Win Rate Trend</span>
+            <div class="controls">
+              <button class="pill active" data-trend="cumulative">Cumulative</button>
+              <button class="pill" data-trend="per-event">Per Event</button>
+              <button class="pill" data-trend="monthly">Monthly</button>
+            </div>
+          </div>
+          <canvas id="trendChart" height="180"></canvas>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title"><span>Day of Week Performance</span></div>
+          <canvas id="dayOfWeekChart" height="180"></canvas>
+        </div>
+      </div>
+
+      <!-- Monthly breakdown + Event Size -->
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-title">
+            <span>Monthly Breakdown</span>
+          </div>
+          <canvas id="monthlyChart" height="180"></canvas>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>Win Rate by Event Size</span>
+          </div>
+          <canvas id="sizeChart" height="180"></canvas>
+        </div>
+      </div>
+
     </div>
   </div>
 
@@ -499,6 +554,30 @@
       </div>
       <div id="h2hSummary" style="margin-bottom:14px;"></div>
       <div id="h2hMatches"></div>
+    </div>
+  </div>
+
+  <!-- Games List Modal (for chart bar clicks) -->
+  <div class="modal-overlay" id="gamesModal">
+    <div class="modal">
+      <div class="modal-title">
+        <span id="gamesModalTitle">Games</span>
+        <button class="modal-close" id="gamesModalClose">&times;</button>
+      </div>
+      <div id="gamesModalSummary" style="margin-bottom:14px;"></div>
+      <div id="gamesModalList"></div>
+    </div>
+  </div>
+
+  <!-- Event Detail Modal -->
+  <div class="modal-overlay" id="eventModal">
+    <div class="modal">
+      <div class="modal-title">
+        <span id="eventModalTitle">Event Detail</span>
+        <button class="modal-close" id="eventModalClose">&times;</button>
+      </div>
+      <div id="eventModalSummary" style="margin-bottom:14px;"></div>
+      <div id="eventModalRounds"></div>
     </div>
   </div>
 

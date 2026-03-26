@@ -5,9 +5,11 @@ A Chrome extension that analyzes your Bandai TCG tournament performance with det
 ## Features
 
 - **Overall Stats** -- Win rate, record (W-L-D), best finish, streaks, and more
-- **Opponent Tracking** -- Sortable table of all opponents with head-to-head records, win rates, and click-through match history
+- **Achievements** -- Auto-generated player tags like "Champion", "1-Loss Merchant", "Hot Streak", "Slow Starter", etc. with hover tooltips
+- **Opponent Tracking** -- Searchable, sortable table of all opponents with head-to-head records and win rates. Click any opponent to see full match history
+- **Event History** -- Click any event to see round-by-round results with opponent names and game scores
 - **Performance Charts** -- Win rate trends (cumulative, per-event, monthly), monthly breakdown, win rate by event size
-- **Day-of-Week & Round Analysis** -- See which days and round positions you perform best in
+- **Day-of-Week Analysis** -- See which days you perform best on
 - **Recent Form** -- Visual indicator of your last 10/20 match results vs career average
 - **Game Filtering** -- Filter all stats by specific Bandai TCG game titles (Digimon, One Piece, Dragon Ball, etc.)
 - **CSV Export** -- Export full match history for external analysis
@@ -15,20 +17,40 @@ A Chrome extension that analyzes your Bandai TCG tournament performance with det
 
 ## Installation
 
-1. Clone or download this repository
-2. Open `chrome://extensions/` in Chrome
-3. Enable **Developer mode** (top-right toggle)
-4. Click **Load unpacked** and select this directory
-5. (Optional) Pin the extension to your toolbar
+### Chrome / Brave / Edge (any Chromium browser)
+
+1. Download or clone this repository
+   ```
+   git clone https://github.com/khoile3009/One-piece-Progress-log.git
+   ```
+2. Open your browser's extension page
+   - **Chrome**: Navigate to `chrome://extensions/`
+   - **Brave**: Navigate to `brave://extensions/`
+   - **Edge**: Navigate to `edge://extensions/`
+3. Enable **Developer mode** using the toggle in the top-right corner
+4. Click **Load unpacked**
+5. Select the folder you cloned/downloaded (the one containing `manifest.json`)
+6. The extension icon should appear in your toolbar. If not, click the puzzle piece icon and pin **Bandai TCG Tournament Stats**
+
+### Updating
+
+To update to the latest version:
+1. Pull the latest changes (`git pull`) or re-download the repository
+2. Go back to the extensions page
+3. Click the reload icon on the Bandai TCG Tournament Stats card
 
 ## Usage
 
-1. Log into [bandai-tcg-plus.com](https://www.bandai-tcg-plus.com) in a browser tab
+1. Open [bandai-tcg-plus.com](https://www.bandai-tcg-plus.com) in a browser tab and **log in**
 2. Click the extension icon to open the dashboard
-3. Click **Fetch Data** (first time) or **Sync New** (subsequent times)
-4. Use the game filter dropdown to focus on a specific game
-5. Click any opponent row in the dashboard for a full head-to-head breakdown
-6. Use **Full Refresh** to re-download all events from scratch if needed
+3. Click **Fetch Data** -- this pulls all your tournament history (first time may take a minute)
+4. On subsequent visits, click **Sync New** to only fetch new events since last sync
+5. Use the **game filter** dropdown to focus on a specific game (One Piece, Digimon, etc.)
+6. **Click any opponent** to see your full head-to-head history against them
+7. **Click any event** to see the round-by-round breakdown
+8. **Search** for specific opponents using the search box in the opponents table
+9. Use **Full Refresh** if you need to re-download all events from scratch
+10. Use **Export CSV** to download your data for spreadsheets or external analysis
 
 ## Project Structure
 

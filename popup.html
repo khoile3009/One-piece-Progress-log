@@ -319,6 +319,114 @@
       margin-right: 4px;
       vertical-align: middle;
     }
+
+    .player-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--surface2);
+      background: var(--surface2);
+      position: relative;
+      cursor: default;
+    }
+    .player-tag .tag-icon { font-size: 12px; }
+    .player-tag .tag-tooltip {
+      display: none;
+      position: absolute;
+      bottom: calc(100% + 6px);
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--bg);
+      border: 1px solid var(--surface2);
+      color: var(--text);
+      padding: 4px 8px;
+      border-radius: 5px;
+      font-size: 10px;
+      font-weight: 400;
+      white-space: nowrap;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .player-tag .tag-tooltip::after {
+      content: '';
+      position: absolute;
+      top: 100%;
+      left: 50%;
+      transform: translateX(-50%);
+      border: 4px solid transparent;
+      border-top-color: var(--surface2);
+    }
+    .player-tag:hover .tag-tooltip { display: block; }
+
+    tr.clickable-row { cursor: pointer; }
+    tr.clickable-row:hover td { background: rgba(233, 69, 96, 0.06); }
+    tr.clickable-event { cursor: pointer; }
+    tr.clickable-event:hover td { background: rgba(74, 158, 255, 0.06); }
+
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.7);
+      z-index: 100;
+      justify-content: center;
+      align-items: center;
+    }
+    .modal-overlay.active { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--surface2);
+      border-radius: 10px;
+      padding: 16px;
+      max-width: 500px;
+      width: 90%;
+      max-height: 70vh;
+      overflow-y: auto;
+    }
+    .modal-title {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-close {
+      background: none;
+      border: none;
+      color: var(--text-dim);
+      font-size: 18px;
+      cursor: pointer;
+      padding: 2px 6px;
+    }
+    .modal-close:hover { color: var(--text); }
+    .modal-match {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+    }
+    .modal-result {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .mr-win { background: rgba(78, 204, 163, 0.15); color: var(--green); }
+    .mr-loss { background: rgba(233, 69, 96, 0.15); color: var(--red); }
+    .mr-draw { background: rgba(245, 197, 66, 0.15); color: var(--yellow); }
+    .modal-info { flex: 1; font-size: 12px; }
+    .modal-sub { font-size: 10px; color: var(--text-dim); }
   </style>
 </head>
 <body>
@@ -361,6 +469,12 @@
         <div class="value" id="avgRank" style="color:var(--blue)">-</div>
         <div class="sub" id="avgWinRate">-</div>
       </div>
+    </div>
+
+    <!-- Player Tags -->
+    <div class="section" id="tagsSection" style="display:none">
+      <div class="section-title"><span>Achievements</span></div>
+      <div id="playerTags" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
     </div>
 
     <!-- Monthly performance chart -->
@@ -406,6 +520,7 @@
       </div>
 
       <div id="tab-opponents">
+        <input type="text" id="opponentSearch" placeholder="Search opponent..." style="background:var(--bg);border:1px solid var(--surface2);color:var(--text);padding:4px 8px;border-radius:5px;font-size:11px;width:100%;margin-bottom:8px;outline:none;">
         <table>
           <thead>
             <tr>
@@ -434,6 +549,30 @@
           <tbody id="eventTable"></tbody>
         </table>
       </div>
+    </div>
+  </div>
+
+  <!-- H2H Modal -->
+  <div class="modal-overlay" id="h2hModal">
+    <div class="modal">
+      <div class="modal-title">
+        <span id="h2hTitle">Head-to-Head</span>
+        <button class="modal-close" id="h2hClose">&times;</button>
+      </div>
+      <div id="h2hSummary" style="margin-bottom:10px;"></div>
+      <div id="h2hMatches"></div>
+    </div>
+  </div>
+
+  <!-- Event Detail Modal -->
+  <div class="modal-overlay" id="eventModal">
+    <div class="modal">
+      <div class="modal-title">
+        <span id="eventModalTitle">Event Detail</span>
+        <button class="modal-close" id="eventModalClose">&times;</button>
+      </div>
+      <div id="eventModalSummary" style="margin-bottom:10px;"></div>
+      <div id="eventModalRounds"></div>
     </div>
   </div>
 

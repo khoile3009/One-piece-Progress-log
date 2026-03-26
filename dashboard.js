@@ -5,6 +5,9 @@ let rawData = null;
 let dashSortCol = 'matches';
 let dashSortDir = 'desc';
 
+// Hit regions for clickable chart bars: { canvasId: [{ x, y, w, h, label, events }] }
+const chartHitRegions = {};
+
 const COLORS = {
   green: '#4ecca3',
   red: '#e94560',
@@ -100,6 +103,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (rawData) showDashboard(rawData, gameFilter.value);
   });
 
+  // Opponent search
+  document.getElementById('opponentSearch').addEventListener('input', () => {
+    if (currentStats) renderOpponentTable(currentStats, dashSortCol, dashSortDir);
+  });
+
   // Sortable opponent column headers
   document.querySelectorAll('th.sortable-dash').forEach(th => {
     th.addEventListener('click', () => {
@@ -154,6 +162,43 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target === e.currentTarget) {
       e.currentTarget.classList.remove('active');
     }
+  });
+
+  // Event detail modal
+  document.getElementById('eventModalClose').addEventListener('click', () => {
+    document.getElementById('eventModal').classList.remove('active');
+  });
+  document.getElementById('eventModal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) {
+      e.currentTarget.classList.remove('active');
+    }
+  });
+
+  // Games list modal
+  document.getElementById('gamesModalClose').addEventListener('click', () => {
+    document.getElementById('gamesModal').classList.remove('active');
+  });
+  document.getElementById('gamesModal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) {
+      e.currentTarget.classList.remove('active');
+    }
+  });
+
+  // Canvas click handlers for chart bars
+  ['monthlyChart', 'dayOfWeekChart', 'sizeChart'].forEach(canvasId => {
+    document.getElementById(canvasId).addEventListener('click', (e) => {
+      const regions = chartHitRegions[canvasId];
+      if (!regions || !regions.length) return;
+      const rect = e.target.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      for (const r of regions) {
+        if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) {
+          showGamesModal(r.label, r.events);
+          break;
+        }
+      }
+    });
   });
 });
 
@@ -273,7 +318,7 @@ function showDashboard(data, gameFilterVal = '') {
   drawMonthlyChart(s);
   drawSizeChart(s);
   drawDayOfWeekChart(s);
-  drawRoundPositionChart(s);
+  renderPlayerTags(s);
 
   // Recent form strip
   const activeFormN = parseInt(document.querySelector('[data-form].active')?.dataset.form || '10');
@@ -422,6 +467,7 @@ function drawMonthlyChart(stats) {
   const { ctx, w, h } = setupCanvas('monthlyChart');
   const pad = { top: 10, right: 10, bottom: 40, left: 35 };
   const months = Object.keys(stats.monthlyStats).sort();
+  chartHitRegions['monthlyChart'] = [];
 
   if (months.length === 0) {
     ctx.fillStyle = COLORS.text;
@@ -430,6 +476,14 @@ function drawMonthlyChart(stats) {
     ctx.fillText('No data yet', w / 2, h / 2);
     return;
   }
+
+  // Group events by month
+  const eventsByMonth = {};
+  stats.events.forEach(evt => {
+    const mk = (evt.date || '').substring(0, 7);
+    if (!eventsByMonth[mk]) eventsByMonth[mk] = [];
+    eventsByMonth[mk].push(evt);
+  });
 
   const cw = w - pad.left - pad.right;
   const ch = h - pad.top - pad.bottom;
@@ -449,42 +503,47 @@ function drawMonthlyChart(stats) {
     const wH = (s.wins / maxVal) * ch;
     const lH = (s.losses / maxVal) * ch;
     const dH = (s.draws / maxVal) * ch;
+    const totalH = wH + lH + dH;
 
     let yPos = pad.top + ch;
 
-    // Wins
     ctx.fillStyle = COLORS.green;
     ctx.fillRect(x, yPos - wH, barWidth, wH);
     yPos -= wH;
 
-    // Draws
     ctx.fillStyle = COLORS.yellow;
     ctx.fillRect(x, yPos - dH, barWidth, dH);
     yPos -= dH;
 
-    // Losses
     ctx.fillStyle = COLORS.red;
     ctx.fillRect(x, yPos - lH, barWidth, lH);
 
-    // Win rate above bar
     const wr = total > 0 ? (s.wins / total * 100).toFixed(0) : '0';
     ctx.fillStyle = COLORS.text;
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`${wr}%`, x + barWidth / 2, yPos - lH - 4);
 
-    // Month label
     const [y, mo] = m.split('-');
-    ctx.fillText(`${shortMonth(parseInt(mo))} '${y.slice(2)}`, x + barWidth / 2, h - pad.bottom + 16);
+    const label = `${shortMonth(parseInt(mo))} '${y.slice(2)}`;
+    ctx.fillText(label, x + barWidth / 2, h - pad.bottom + 16);
+
+    chartHitRegions['monthlyChart'].push({
+      x, y: pad.top + ch - totalH, w: barWidth, h: totalH,
+      label: `${shortMonth(parseInt(mo))} 20${y.slice(2)}`,
+      events: eventsByMonth[m] || [],
+    });
   });
 }
 
 function drawSizeChart(stats) {
   const { ctx, w, h } = setupCanvas('sizeChart');
   const pad = { top: 10, right: 20, bottom: 20, left: 10 };
+  chartHitRegions['sizeChart'] = [];
 
   // Bucket events by number of rounds
   const buckets = {};
+  const eventsByBucket = {};
   stats.events.forEach(e => {
     let label;
     const r = e.totalRounds;
@@ -493,11 +552,12 @@ function drawSizeChart(stats) {
     else if (r <= 7) label = '6-7 rounds';
     else label = '8+ rounds';
 
-    if (!buckets[label]) buckets[label] = { wins: 0, losses: 0, draws: 0, events: 0 };
+    if (!buckets[label]) { buckets[label] = { wins: 0, losses: 0, draws: 0, events: 0 }; eventsByBucket[label] = []; }
     buckets[label].wins += e.wins;
     buckets[label].losses += e.losses;
     buckets[label].draws += e.draws;
     buckets[label].events++;
+    eventsByBucket[label].push(e);
   });
 
   const order = ['1-3 rounds', '4-5 rounds', '6-7 rounds', '8+ rounds'];
@@ -526,29 +586,30 @@ function drawSizeChart(stats) {
     const labelX = pad.left;
     const barX = pad.left + cw * 0.28;
 
-    // Label
     ctx.fillStyle = COLORS.text;
     ctx.font = '12px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(label, labelX, y + barH / 2 + 4);
 
-    // Bar background
     ctx.fillStyle = COLORS.grid;
     ctx.fillRect(barX, y, maxBarW, barH);
 
-    // Win portion
     ctx.fillStyle = COLORS.green;
     ctx.fillRect(barX, y, maxBarW * wr, barH);
 
-    // Loss portion (from right)
     ctx.fillStyle = COLORS.red;
     ctx.fillRect(barX + maxBarW * wr, y, maxBarW * lr, barH);
 
-    // Win rate text
     ctx.fillStyle = COLORS.text;
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(`${(wr * 100).toFixed(0)}% (${b.events} events)`, barX + maxBarW + 8, y + barH / 2 + 4);
+
+    chartHitRegions['sizeChart'].push({
+      x: barX, y, w: maxBarW, h: barH,
+      label,
+      events: eventsByBucket[label],
+    });
   });
 }
 
@@ -557,9 +618,11 @@ function drawSizeChart(stats) {
 function drawDayOfWeekChart(stats) {
   const { ctx, w, h } = setupCanvas('dayOfWeekChart');
   const pad = { top: 10, right: 10, bottom: 40, left: 35 };
-  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const data = days.map(d => stats.dayOfWeek[d]);
+  const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const dayIndexMap = { 'Mon': 1, 'Tue': 2, 'Wed': 3, 'Thu': 4, 'Fri': 5, 'Sat': 6, 'Sun': 0 };
+  const data = dayNames.map(d => stats.dayOfWeek[d]);
   const hasData = data.some(d => d.wins + d.losses + d.draws > 0);
+  chartHitRegions['dayOfWeekChart'] = [];
 
   if (!hasData) {
     ctx.fillStyle = COLORS.text;
@@ -569,13 +632,23 @@ function drawDayOfWeekChart(stats) {
     return;
   }
 
+  // Group events by day of week
+  const eventsByDay = {};
+  dayNames.forEach(d => { eventsByDay[d] = []; });
+  stats.events.forEach(evt => {
+    if (!evt.date) return;
+    const dayIdx = new Date(evt.date).getDay();
+    const dayName = dayNames.find(d => dayIndexMap[d] === dayIdx);
+    if (dayName) eventsByDay[dayName].push(evt);
+  });
+
   const cw = w - pad.left - pad.right;
   const ch = h - pad.top - pad.bottom;
   const maxVal = Math.max(...data.map(d => d.wins + d.losses + d.draws));
-  const barWidth = Math.min(40, (cw / days.length) * 0.7);
-  const gap = (cw - barWidth * days.length) / (days.length + 1);
+  const barWidth = Math.min(40, (cw / dayNames.length) * 0.7);
+  const gap = (cw - barWidth * dayNames.length) / (dayNames.length + 1);
 
-  days.forEach((day, i) => {
+  dayNames.forEach((day, i) => {
     const d = data[i];
     const total = d.wins + d.losses + d.draws;
     if (total === 0) return;
@@ -584,6 +657,7 @@ function drawDayOfWeekChart(stats) {
     const wH = (d.wins / maxVal) * ch;
     const lH = (d.losses / maxVal) * ch;
     const dH = (d.draws / maxVal) * ch;
+    const totalH = wH + lH + dH;
 
     let yPos = pad.top + ch;
 
@@ -598,81 +672,140 @@ function drawDayOfWeekChart(stats) {
     ctx.fillStyle = COLORS.red;
     ctx.fillRect(x, yPos - lH, barWidth, lH);
 
-    // Win rate above bar
     const wr = total > 0 ? (d.wins / total * 100).toFixed(0) : '0';
     ctx.fillStyle = COLORS.text;
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`${wr}%`, x + barWidth / 2, yPos - lH - 4);
 
-    // Day label
     ctx.fillText(day, x + barWidth / 2, h - pad.bottom + 16);
 
-    // Event count
     ctx.fillStyle = 'rgba(255,255,255,0.3)';
     ctx.font = '9px sans-serif';
     ctx.fillText(`${d.events}ev`, x + barWidth / 2, h - pad.bottom + 28);
+
+    chartHitRegions['dayOfWeekChart'].push({
+      x, y: pad.top + ch - totalH, w: barWidth, h: totalH,
+      label: day,
+      events: eventsByDay[day],
+    });
   });
 }
 
-// ── Round Position Chart ──
+// ── Player Tags ──
 
-function drawRoundPositionChart(stats) {
-  const { ctx, w, h } = setupCanvas('roundPositionChart');
-  const pad = { top: 10, right: 20, bottom: 20, left: 10 };
-  const labels = ['Round 1', 'Round 2', 'Round 3', 'Rounds 4+'];
-  const data = labels.map(l => stats.roundPosition[l]);
-  const hasData = data.some(d => d.wins + d.losses + d.draws > 0);
+function renderPlayerTags(stats) {
+  const container = document.getElementById('playerTags');
+  const panel = document.getElementById('tagsPanel');
+  container.innerHTML = '';
 
-  if (!hasData) {
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '13px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('No data yet', w / 2, h / 2);
+  const tags = stats.playerTags || [];
+  if (tags.length === 0) {
+    panel.style.display = 'none';
     return;
   }
 
-  const cw = w - pad.left - pad.right;
-  const ch = h - pad.top - pad.bottom;
-  const rowH = Math.min(40, ch / labels.length);
-
-  labels.forEach((label, i) => {
-    const d = data[i];
-    const total = d.wins + d.losses + d.draws;
-    if (total === 0) return;
-
-    const wr = d.wins / total;
-    const lr = d.losses / total;
-    const y = pad.top + i * rowH + rowH * 0.2;
-    const barH = rowH * 0.45;
-    const maxBarW = cw * 0.5;
-    const labelX = pad.left;
-    const barX = pad.left + cw * 0.25;
-
-    // Label
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '12px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(label, labelX, y + barH / 2 + 4);
-
-    // Bar background
-    ctx.fillStyle = COLORS.grid;
-    ctx.fillRect(barX, y, maxBarW, barH);
-
-    // Win portion
-    ctx.fillStyle = COLORS.green;
-    ctx.fillRect(barX, y, maxBarW * wr, barH);
-
-    // Loss portion
-    ctx.fillStyle = COLORS.red;
-    ctx.fillRect(barX + maxBarW * wr, y, maxBarW * lr, barH);
-
-    // Stats text
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '11px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`${(wr * 100).toFixed(0)}% (${d.wins}W-${d.losses}L${d.draws ? '-'+d.draws+'D' : ''})`, barX + maxBarW + 8, y + barH / 2 + 4);
+  panel.style.display = '';
+  tags.forEach(tag => {
+    const el = document.createElement('div');
+    el.className = 'player-tag';
+    el.style.borderColor = tag.color + '44';
+    el.innerHTML = `<span class="tag-icon">${tag.icon}</span><span class="tag-label" style="color:${tag.color}">${tag.label}</span><span class="tag-tooltip">${esc(tag.desc)}</span>`;
+    container.appendChild(el);
   });
+}
+
+// ── Event Detail Modal ──
+
+function showEventModal(evt) {
+  if (!currentStats) return;
+  const rounds = currentStats.eventRounds[evt.id] || [];
+
+  const modal = document.getElementById('eventModal');
+  document.getElementById('eventModalTitle').textContent = truncate(evt.title, 50);
+
+  const wrColor = evt.winRate >= 50 ? 'var(--green)' : 'var(--red)';
+  document.getElementById('eventModalSummary').innerHTML = `
+    <div style="margin-bottom:8px;color:var(--text-dim)">${formatDateShort(evt.date)}${evt.rank != null ? ` \u2022 Rank #${evt.rank}` : ''}</div>
+    <span class="tag tag-win">${evt.wins}W</span>
+    <span class="tag tag-loss">${evt.losses}L</span>
+    ${evt.draws ? `<span class="tag tag-draw">${evt.draws}D</span>` : ''}
+    <span style="margin-left:8px;color:${wrColor};font-weight:600">${evt.winRate.toFixed(0)}% win rate</span>
+  `;
+
+  const container = document.getElementById('eventModalRounds');
+  container.innerHTML = '';
+
+  if (rounds.length === 0) {
+    container.innerHTML = '<div style="color:var(--text-dim);padding:12px;">No round data available</div>';
+  } else {
+    rounds.forEach(r => {
+      const div = document.createElement('div');
+      div.className = 'h2h-match';
+      let rClass, rLabel;
+      if (r.isBye) { rClass = ''; rLabel = 'BYE'; }
+      else if (r.result === 'win') { rClass = 'h2h-win'; rLabel = 'W'; }
+      else if (r.result === 'loss') { rClass = 'h2h-loss'; rLabel = 'L'; }
+      else { rClass = 'h2h-draw'; rLabel = 'D'; }
+
+      div.innerHTML = `
+        <div class="h2h-result ${rClass}" style="${r.isBye ? 'background:var(--surface2);color:var(--text-dim)' : ''}">${rLabel}</div>
+        <div class="h2h-info">
+          <div class="h2h-event">R${r.round || '?'} vs ${esc(r.opponents)}</div>
+          <div class="h2h-date">${r.isBye ? 'Bye' : `${r.winCount}-${r.loseCount}`}</div>
+        </div>
+      `;
+      container.appendChild(div);
+    });
+  }
+
+  modal.classList.add('active');
+}
+
+// ── Games List Modal (from chart clicks) ──
+
+function showGamesModal(label, events) {
+  const modal = document.getElementById('gamesModal');
+  document.getElementById('gamesModalTitle').textContent = label;
+
+  const totalW = events.reduce((s, e) => s + e.wins, 0);
+  const totalL = events.reduce((s, e) => s + e.losses, 0);
+  const totalD = events.reduce((s, e) => s + e.draws, 0);
+  const total = totalW + totalL + totalD;
+  const wr = total > 0 ? (totalW / total * 100).toFixed(0) : 0;
+
+  document.getElementById('gamesModalSummary').innerHTML = `
+    <span class="tag tag-win">${totalW}W</span>
+    <span class="tag tag-loss">${totalL}L</span>
+    ${totalD ? `<span class="tag tag-draw">${totalD}D</span>` : ''}
+    <span style="margin-left:8px;color:${totalW >= totalL ? 'var(--green)' : 'var(--red)'};font-weight:600">${wr}%</span>
+    <span style="color:var(--text-dim);margin-left:8px;">${events.length} event${events.length !== 1 ? 's' : ''}</span>
+  `;
+
+  const container = document.getElementById('gamesModalList');
+  container.innerHTML = '';
+
+  const sorted = [...events].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  sorted.forEach(evt => {
+    const div = document.createElement('div');
+    div.className = 'h2h-match';
+    div.style.cursor = 'pointer';
+    const wrEvt = evt.winRate >= 50;
+    div.innerHTML = `
+      <div class="h2h-result ${wrEvt ? 'h2h-win' : 'h2h-loss'}" style="font-size:10px">${evt.winRate.toFixed(0)}%</div>
+      <div class="h2h-info">
+        <div class="h2h-event">${esc(truncate(evt.title, 45))}</div>
+        <div class="h2h-date">${formatDateShort(evt.date)} &middot; ${evt.wins}W-${evt.losses}L${evt.draws ? '-' + evt.draws + 'D' : ''}${evt.rank != null ? ' &middot; #' + evt.rank : ''}</div>
+      </div>
+    `;
+    div.addEventListener('click', () => {
+      modal.classList.remove('active');
+      showEventModal(evt);
+    });
+    container.appendChild(div);
+  });
+
+  modal.classList.add('active');
 }
 
 // ── Recent Form Visualization ──
@@ -749,7 +882,11 @@ function renderOpponentTable(stats, sortBy = 'matches', sortDir = 'desc') {
   const tbody = document.getElementById('opponentTable');
   tbody.innerHTML = '';
 
+  const query = (document.getElementById('opponentSearch')?.value || '').toLowerCase().trim();
   let list = [...stats.opponentList];
+  if (query) {
+    list = list.filter(o => o.name.toLowerCase().includes(query) || o.id.toLowerCase().includes(query));
+  }
   const dir = sortDir === 'asc' ? 1 : -1;
 
   if (sortBy === 'name') {
@@ -762,7 +899,7 @@ function renderOpponentTable(stats, sortBy = 'matches', sortDir = 'desc') {
     list.sort((a, b) => dir * (a.eventCount - b.eventCount));
   }
 
-  list.slice(0, 50).forEach((opp, i) => {
+  list.forEach((opp, i) => {
     const tr = document.createElement('tr');
     tr.className = 'clickable-row';
     tr.innerHTML = `
@@ -804,6 +941,7 @@ function renderEventTable(stats) {
 
   stats.events.forEach(evt => {
     const tr = document.createElement('tr');
+    tr.className = 'clickable-event';
     tr.innerHTML = `
       <td style="white-space:nowrap;color:var(--text-dim)">${formatDateShort(evt.date)}</td>
       <td title="${esc(evt.title)}">${esc(truncate(evt.title, 30))}</td>
@@ -815,6 +953,7 @@ function renderEventTable(stats) {
       <td style="color:${evt.winRate >= 50 ? 'var(--green)' : 'var(--red)'}">${evt.winRate.toFixed(0)}%</td>
       <td class="rank">${evt.rank != null ? '#' + evt.rank : '-'}</td>
     `;
+    tr.addEventListener('click', () => showEventModal(evt));
     tbody.appendChild(tr);
   });
 
