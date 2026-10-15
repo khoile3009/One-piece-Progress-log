@@ -2,22 +2,11 @@
 
 A Chrome extension that analyzes your Bandai TCG tournament performance with detailed statistics, charts, and opponent tracking. Works with data from [bandai-tcg-plus.com](https://www.bandai-tcg-plus.com).
 
-## Features
-
-- **Overall Stats** -- Win rate, record (W-L-D), best finish, streaks, and more
-- **Achievements** -- Auto-generated player tags like "Champion", "1-Loss Merchant", "Hot Streak", "Slow Starter", etc. with hover tooltips
-- **Opponent Tracking** -- Searchable, sortable table of all opponents with head-to-head records and win rates. Click any opponent to see full match history
-- **Event History** -- Click any event to see round-by-round results with opponent names and game scores
-- **Performance Charts** -- Win rate trends (cumulative, per-event, monthly), monthly breakdown, win rate by event size
-- **Day-of-Week Analysis** -- See which days you perform best on
-- **Recent Form** -- Visual indicator of your last 10/20 match results vs career average
-- **Game Filtering** -- Filter all stats by specific Bandai TCG game titles (Digimon, One Piece, Dragon Ball, etc.)
-- **CSV Export** -- Export full match history for external analysis
-- **Incremental Sync** -- Only fetches new events after the first load, powered by IndexedDB local storage
+![Dashboard](docs/dashboard.png)
 
 ## Installation
 
-### Chrome / Brave / Edge (any Chromium browser)
+Works on any Chromium browser (Chrome, Brave, Edge). No build step and no account needed -- the extension runs entirely on your machine and reads your own tournament data from your bandai-tcg-plus.com login.
 
 1. Download or clone this repository
    ```
@@ -32,12 +21,34 @@ A Chrome extension that analyzes your Bandai TCG tournament performance with det
 5. Select the folder you cloned/downloaded (the one containing `manifest.json`)
 6. The extension icon should appear in your toolbar. If not, click the puzzle piece icon and pin **Bandai TCG Tournament Stats**
 
+### First run
+
+1. Open [bandai-tcg-plus.com](https://www.bandai-tcg-plus.com) in a tab and **log in**
+2. Click the extension icon -- the dashboard opens in a new tab
+3. Click **Fetch Data** to pull your tournament history (the first load may take a minute)
+
+See [Usage](#usage) for everything you can do from there.
+
 ### Updating
 
 To update to the latest version:
 1. Pull the latest changes (`git pull`) or re-download the repository
 2. Go back to the extensions page
 3. Click the reload icon on the Bandai TCG Tournament Stats card
+
+## Features
+
+- **Overall Stats** -- Win rate, record (W-L-D), best finish, streaks, and more
+- **Achievements** -- Auto-generated player tags like "Champion", "1-Loss Merchant", "Hot Streak", "Slow Starter", etc. with hover tooltips
+- **Opponent Tracking** -- Searchable, sortable table of all opponents with head-to-head records and win rates. Click any opponent to see full match history
+- **Event History** -- Click any event to see round-by-round results with opponent names and game scores
+- **Performance Charts** -- Win rate trends (cumulative, per-event, monthly), monthly breakdown, win rate by event size
+- **Day-of-Week Analysis** -- See which days you perform best on
+- **Recent Form** -- Visual indicator of your last 10/20 match results vs career average
+- **Game Filtering** -- Filter all stats by specific Bandai TCG game titles (Digimon, One Piece, Dragon Ball, etc.)
+- **Event Type Filtering** -- Filter by event tier: Store Tournament, Release Event, Store Premier, or Official / Premier
+- **CSV Export** -- Export full match history for external analysis
+- **Incremental Sync** -- Only fetches new events after the first load, powered by IndexedDB local storage
 
 ## Usage
 
@@ -63,7 +74,6 @@ bandai_tcg_statistics/
 ├── api.js               API client for Bandai TCG Plus (BandaiAPI class)
 ├── db.js                IndexedDB storage layer (TournamentDB class)
 ├── stats.js             Statistics computation engine
-├── popup.html / js      Compact popup UI (720px)
 ├── dashboard.html / js  Full dashboard UI (1200px max-width)
 └── icons/               Extension icons (16, 48, 128px)
 ```
@@ -75,15 +85,13 @@ bandai_tcg_statistics/
 3. **Store** -- Each event is saved individually in IndexedDB, keyed by event ID
 4. **Sync** -- On subsequent refreshes, only new events are fetched (compares API event list against stored IDs)
 5. **Compute** -- `computeStats()` processes all stored events into aggregated statistics
-6. **Render** -- Dashboard and popup display the computed stats with charts and sortable tables
+6. **Render** -- The dashboard displays the computed stats with charts and sortable tables
 
 ## Permissions
 
 | Permission | Reason |
 |---|---|
 | `storage` | Persist tournament data in IndexedDB |
-| `activeTab` | Access the active tab for token extraction |
-| `scripting` | Inject scripts to read the auth token |
 | `https://api.bandai-tcg-plus.com/*` | Fetch tournament data from the API |
 | `https://www.bandai-tcg-plus.com/*` | Read auth token from the website |
 
@@ -92,4 +100,4 @@ bandai_tcg_statistics/
 - Manifest V3 Chrome Extension
 - Vanilla JS (no frameworks or build tools)
 - IndexedDB for persistent local storage with incremental sync
-- Canvas-based charts (dashboard) and DOM-based charts (popup)
+- Canvas-based charts

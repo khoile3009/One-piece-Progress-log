@@ -3,7 +3,7 @@
   "name": "Bandai TCG Tournament Stats",
   "version": "1.0.0",
   "description": "Analyze your Bandai TCG tournament performance with detailed stats and charts",
-  "permissions": ["storage", "activeTab", "scripting"],
+  "permissions": ["storage"],
   "host_permissions": [
     "https://api.bandai-tcg-plus.com/*",
     "https://www.bandai-tcg-plus.com/*"

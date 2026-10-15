@@ -1,5 +1,17 @@
 // Stats computation from raw tournament data
 
+// Category from undocumented API fields: organizer_type 3 = Bandai-official
+// events (Regionals, Treasure Cup), series_type 2 = premier store series
+// (Store Championship, Store Qualifier). Release events share the same field
+// values as regular store tournaments, so they're split by title.
+function getEventCategory(event) {
+  if (Number(event.organizer_type) === 3 || event.is_area_championship) return 'Official / Premier';
+  if (Number(event.series_type) === 2) return 'Store Premier';
+  const title = `${event.event_series_title || ''} ${event.title || ''}`.toLowerCase();
+  if (title.includes('release') || title.includes('pre-release')) return 'Release Event';
+  return 'Store Tournament';
+}
+
 function computeStats(tournamentData) {
   const stats = {
     totalEvents: 0,
@@ -79,6 +91,7 @@ function computeStats(tournamentData) {
     stats.events.push({
       id: eventId || 'unknown',
       title: eventTitle,
+      category: getEventCategory(event),
       date: eventDate,
       wins: eventWins,
       losses: eventLosses,
@@ -435,7 +448,7 @@ function computePlayerTags(stats, tournamentData) {
 
 // Export all tournament data as CSV string
 function exportToCSV(stats, tournamentData) {
-  const rows = [['Date', 'Event', 'Round', 'Opponent', 'Opponent ID', 'Result', 'Win Count', 'Lose Count', 'Rank']];
+  const rows = [['Date', 'Event', 'Event Type', 'Round', 'Opponent', 'Opponent ID', 'Result', 'Win Count', 'Lose Count', 'Rank']];
 
   const sorted = [...tournamentData]
     .filter(d => d.history?.rounds?.length)
@@ -457,6 +470,7 @@ function exportToCSV(stats, tournamentData) {
         rows.push([
           eventDate.substring(0, 10),
           `"${(eventTitle || '').replace(/"/g, '""')}"`,
+          getEventCategory(event),
           round.round_no || '',
           `"${(opp.player_name || '').replace(/"/g, '""')}"`,
           opp.membership_number || '',
@@ -470,4 +484,9 @@ function exportToCSV(stats, tournamentData) {
   }
 
   return rows.map(r => r.join(',')).join('\n');
+}
+
+// Node-only export for tests; extension pages load this as a plain script.
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { computeStats, getEventCategory, getRoundResult, getWinRate, exportToCSV };
 }

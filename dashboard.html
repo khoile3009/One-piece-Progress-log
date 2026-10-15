@@ -222,6 +222,10 @@
     .tag-win { background: rgba(78, 204, 163, 0.12); color: var(--green); }
     .tag-loss { background: rgba(233, 69, 96, 0.12); color: var(--red); }
     .tag-draw { background: rgba(245, 197, 66, 0.12); color: var(--yellow); }
+    .cat-store { background: rgba(122, 122, 154, 0.12); color: var(--text-dim); }
+    .cat-release { background: rgba(74, 158, 255, 0.12); color: var(--blue); }
+    .cat-premier { background: rgba(167, 139, 250, 0.12); color: #a78bfa; }
+    .cat-official { background: rgba(245, 197, 66, 0.12); color: var(--yellow); }
 
     .opp-name { font-weight: 500; }
     .opp-id { font-size: 10px; color: var(--text-dim); }
@@ -344,8 +348,8 @@
     /* Sortable column headers */
     th.sortable-dash { cursor: pointer; user-select: none; }
     th.sortable-dash:hover { color: var(--text); }
-    th.sortable-dash.sort-asc::after { content: ' \u25B2'; font-size: 8px; }
-    th.sortable-dash.sort-desc::after { content: ' \u25BC'; font-size: 8px; }
+    th.sortable-dash.sort-asc::after { content: ' ▲'; font-size: 8px; }
+    th.sortable-dash.sort-desc::after { content: ' ▼'; font-size: 8px; }
 
     /* Player tags */
     .player-tag {
@@ -401,6 +405,7 @@
     <h1><span>Bandai TCG</span> Tournament Dashboard</h1>
     <div class="topbar-actions">
       <select id="gameFilter"><option value="">All Games</option></select>
+      <select id="categoryFilter"><option value="">All Event Types</option></select>
       <button class="btn" id="exportBtn" style="background:var(--surface2);display:none;">Export CSV</button>
       <button class="btn" id="fullRefreshBtn" style="background:var(--surface2);font-size:11px;padding:8px 12px;" title="Re-download all events from scratch">Full Refresh</button>
       <button class="btn" id="fetchBtn">Fetch Data</button>
@@ -497,7 +502,7 @@
           <div class="table-scroll">
             <table>
               <thead>
-                <tr><th>Date</th><th>Event</th><th>Record</th><th>Win%</th><th>Rank</th></tr>
+                <tr><th>Date</th><th>Event</th><th>Type</th><th>Record</th><th>Win%</th><th>Rank</th></tr>
               </thead>
               <tbody id="eventTable"></tbody>
             </table>
@@ -540,6 +545,13 @@
           </div>
           <canvas id="sizeChart" height="180"></canvas>
         </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">
+          <span>Win Rate by Event Type</span>
+        </div>
+        <canvas id="categoryChart" height="160"></canvas>
       </div>
 
     </div>

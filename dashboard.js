@@ -8,6 +8,14 @@ let dashSortDir = 'desc';
 // Hit regions for clickable chart bars: { canvasId: [{ x, y, w, h, label, events }] }
 const chartHitRegions = {};
 
+const CATEGORY_ORDER = ['Store Tournament', 'Release Event', 'Store Premier', 'Official / Premier'];
+const CATEGORY_CLASS = {
+  'Store Tournament': 'cat-store',
+  'Release Event': 'cat-release',
+  'Store Premier': 'cat-premier',
+  'Official / Premier': 'cat-official',
+};
+
 const COLORS = {
   green: '#4ecca3',
   red: '#e94560',
@@ -100,7 +108,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   gameFilter.addEventListener('change', () => {
-    if (rawData) showDashboard(rawData, gameFilter.value);
+    if (rawData) showDashboard(rawData);
+  });
+
+  document.getElementById('categoryFilter').addEventListener('change', () => {
+    if (rawData) showDashboard(rawData);
   });
 
   // Opponent search
@@ -185,7 +197,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Canvas click handlers for chart bars
-  ['monthlyChart', 'dayOfWeekChart', 'sizeChart'].forEach(canvasId => {
+  ['monthlyChart', 'dayOfWeekChart', 'sizeChart', 'categoryChart'].forEach(canvasId => {
     document.getElementById(canvasId).addEventListener('click', (e) => {
       const regions = chartHitRegions[canvasId];
       if (!regions || !regions.length) return;
@@ -205,27 +217,24 @@ document.addEventListener('DOMContentLoaded', () => {
 // ── Auth ──
 
 async function getAuthToken() {
+  // First check if we already have a cached token from the content script
+  const cached = await chrome.storage.session.get(['authToken']);
+  if (cached.authToken) return cached.authToken;
+
+  // Ask the content script on bandai-tcg-plus.com to extract the token
   const tabs = await chrome.tabs.query({ url: 'https://www.bandai-tcg-plus.com/*' });
   if (tabs.length === 0) return null;
 
   try {
-    await chrome.scripting.executeScript({
-      target: { tabId: tabs[0].id },
-      files: ['content.js']
-    });
-  } catch (e) { /* already injected */ }
-
-  try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tabs[0].id },
-      world: 'MAIN',
-      func: () => localStorage.getItem('userToken')
-    });
-    return results?.[0]?.result || null;
+    const response = await chrome.tabs.sendMessage(tabs[0].id, { type: 'REQUEST_TOKEN' });
+    if (response?.token) {
+      chrome.storage.session.set({ authToken: response.token });
+      return response.token;
+    }
   } catch (e) {
-    console.error('[BandaiTCG] Token extraction failed:', e);
-    return null;
+    console.error('[BandaiTCG] Token request failed:', e.message);
   }
+  return null;
 }
 
 // ── UI ──
@@ -236,10 +245,14 @@ function showStatus(html) {
   document.getElementById('dashboard').style.display = 'none';
 }
 
-function showDashboard(data, gameFilterVal = '') {
-  const filtered = gameFilterVal
-    ? data.filter(d => (d.event.game_title_language || d.event.game_title || '') === gameFilterVal)
-    : data;
+function showDashboard(data) {
+  const gameFilterVal = document.getElementById('gameFilter').value;
+  const categoryFilterVal = document.getElementById('categoryFilter').value;
+
+  const filtered = data.filter(d =>
+    (!gameFilterVal || (d.event.game_title_language || d.event.game_title || '') === gameFilterVal) &&
+    (!categoryFilterVal || getEventCategory(d.event) === categoryFilterVal)
+  );
 
   currentStats = computeStats(filtered);
   const s = currentStats;
@@ -254,6 +267,19 @@ function showDashboard(data, gameFilterVal = '') {
     opt.value = g; opt.textContent = g;
     if (g === cur) opt.selected = true;
     sel.appendChild(opt);
+  });
+
+  // Populate category filter
+  const allCategories = [...new Set(data.map(d => getEventCategory(d.event)))]
+    .sort((a, b) => CATEGORY_ORDER.indexOf(a) - CATEGORY_ORDER.indexOf(b));
+  const catSel = document.getElementById('categoryFilter');
+  const curCat = catSel.value;
+  catSel.innerHTML = '<option value="">All Event Types</option>';
+  allCategories.forEach(c => {
+    const opt = document.createElement('option');
+    opt.value = c; opt.textContent = c;
+    if (c === curCat) opt.selected = true;
+    catSel.appendChild(opt);
   });
 
   document.getElementById('status').style.display = 'none';
@@ -317,6 +343,7 @@ function showDashboard(data, gameFilterVal = '') {
   drawTrendChart(s, activeMode);
   drawMonthlyChart(s);
   drawSizeChart(s);
+  drawCategoryChart(s);
   drawDayOfWeekChart(s);
   renderPlayerTags(s);
 
@@ -336,10 +363,14 @@ function setupCanvas(canvasId) {
   const canvas = document.getElementById(canvasId);
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
-  canvas.width = rect.width * dpr;
-  canvas.height = rect.height * dpr;
+  // Skip resizing when the canvas isn't laid out (hidden/zero-size window):
+  // writing a 0 bitmap height would zero the aspect-derived CSS height for good.
+  if (rect.width > 0 && rect.height > 0) {
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+  }
   const ctx = canvas.getContext('2d');
-  ctx.scale(dpr, dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, rect.width, rect.height);
   return { ctx, w: rect.width, h: rect.height };
 }
@@ -715,6 +746,75 @@ function renderPlayerTags(stats) {
   });
 }
 
+function drawCategoryChart(stats) {
+  const { ctx, w, h } = setupCanvas('categoryChart');
+  const pad = { top: 10, right: 20, bottom: 20, left: 10 };
+  chartHitRegions['categoryChart'] = [];
+
+  const buckets = {};
+  const eventsByBucket = {};
+  stats.events.forEach(e => {
+    const label = e.category || 'Store Tournament';
+    if (!buckets[label]) { buckets[label] = { wins: 0, losses: 0, draws: 0, events: 0 }; eventsByBucket[label] = []; }
+    buckets[label].wins += e.wins;
+    buckets[label].losses += e.losses;
+    buckets[label].draws += e.draws;
+    buckets[label].events++;
+    eventsByBucket[label].push(e);
+  });
+
+  const labels = CATEGORY_ORDER.filter(l => buckets[l]);
+
+  if (labels.length === 0) {
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('No data yet', w / 2, h / 2);
+    return;
+  }
+
+  const cw = w - pad.left - pad.right;
+  const ch = h - pad.top - pad.bottom;
+  const rowH = Math.min(36, ch / labels.length);
+
+  labels.forEach((label, i) => {
+    const b = buckets[label];
+    const total = b.wins + b.losses + b.draws;
+    const wr = total > 0 ? b.wins / total : 0;
+    const lr = total > 0 ? b.losses / total : 0;
+    const y = pad.top + i * rowH + rowH * 0.2;
+    const barH = rowH * 0.45;
+    const maxBarW = cw * 0.55;
+    const labelX = pad.left;
+    const barX = pad.left + cw * 0.28;
+
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '12px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, labelX, y + barH / 2 + 4);
+
+    ctx.fillStyle = COLORS.grid;
+    ctx.fillRect(barX, y, maxBarW, barH);
+
+    ctx.fillStyle = COLORS.green;
+    ctx.fillRect(barX, y, maxBarW * wr, barH);
+
+    ctx.fillStyle = COLORS.red;
+    ctx.fillRect(barX + maxBarW * wr, y, maxBarW * lr, barH);
+
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${(wr * 100).toFixed(0)}% (${b.events} event${b.events !== 1 ? 's' : ''})`, barX + maxBarW + 8, y + barH / 2 + 4);
+
+    chartHitRegions['categoryChart'].push({
+      x: barX, y, w: maxBarW, h: barH,
+      label,
+      events: eventsByBucket[label],
+    });
+  });
+}
+
 // ── Event Detail Modal ──
 
 function showEventModal(evt) {
@@ -727,6 +827,7 @@ function showEventModal(evt) {
   const wrColor = evt.winRate >= 50 ? 'var(--green)' : 'var(--red)';
   document.getElementById('eventModalSummary').innerHTML = `
     <div style="margin-bottom:8px;color:var(--text-dim)">${formatDateShort(evt.date)}${evt.rank != null ? ` \u2022 Rank #${evt.rank}` : ''}</div>
+    ${evt.category ? `<span class="tag ${CATEGORY_CLASS[evt.category] || 'cat-store'}" style="margin-right:8px">${evt.category}</span>` : ''}
     <span class="tag tag-win">${evt.wins}W</span>
     <span class="tag tag-loss">${evt.losses}L</span>
     ${evt.draws ? `<span class="tag tag-draw">${evt.draws}D</span>` : ''}
@@ -945,6 +1046,7 @@ function renderEventTable(stats) {
     tr.innerHTML = `
       <td style="white-space:nowrap;color:var(--text-dim)">${formatDateShort(evt.date)}</td>
       <td title="${esc(evt.title)}">${esc(truncate(evt.title, 30))}</td>
+      <td><span class="tag ${CATEGORY_CLASS[evt.category] || 'cat-store'}">${evt.category}</span></td>
       <td>
         <span class="tag tag-win">${evt.wins}W</span>
         <span class="tag tag-loss">${evt.losses}L</span>
@@ -958,7 +1060,7 @@ function renderEventTable(stats) {
   });
 
   if (stats.events.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No events</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-msg">No events</td></tr>';
   }
 }
 

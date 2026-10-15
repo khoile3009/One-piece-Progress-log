@@ -4,7 +4,6 @@ const API_BASE = 'https://api.bandai-tcg-plus.com';
 class BandaiAPI {
   constructor(token) {
     this.token = token;
-    console.log('[BandaiTCG] API initialized, token length:', token?.length || 0);
   }
 
   async apiFetch(path, params = {}) {
@@ -17,13 +16,9 @@ class BandaiAPI {
       }
     });
 
-    console.log('[BandaiTCG] Fetching:', url.toString());
-
     const res = await window.fetch(url.toString(), {
       headers: { 'X-Authentication': this.token }
     });
-
-    console.log('[BandaiTCG] Response:', res.status, path);
 
     if (!res.ok) throw new Error(`API error: ${res.status} for ${path}`);
     const data = await res.json();
@@ -62,14 +57,11 @@ class BandaiAPI {
     try {
       return await this.apiFetch(`/api/user/event/${eventId}/history`);
     } catch (e) {
-      // Try battle royale format
       try {
         return await this.apiFetch(`/api/user/event/${eventId}/history/battle_royale`);
       } catch (e2) {
-        // Try auto-matching format
         try {
           const data = await this.apiFetch(`/api/user/event/${eventId}/automatching/history`);
-          // Normalize auto-matching format to match swiss format
           if (data.match_history) {
             data.rounds = data.match_history.map((m, i) => ({
               round_no: i + 1,
@@ -85,7 +77,6 @@ class BandaiAPI {
           }
           return data;
         } catch (e3) {
-          console.warn(`Could not fetch history for event ${eventId}`, e3);
           return null;
         }
       }
@@ -98,12 +89,6 @@ class BandaiAPI {
     const events = await this.getAllEvents(gameTitleId);
     onProgress(`Found ${events.length} events. Fetching match histories...`);
 
-    // Log first event to see field names
-    if (events.length > 0) {
-      console.log('[BandaiTCG] Sample event object keys:', Object.keys(events[0]));
-      console.log('[BandaiTCG] Sample event object:', JSON.stringify(events[0], null, 2));
-    }
-
     const results = [];
     for (let i = 0; i < events.length; i++) {
       const event = events[i];
@@ -111,8 +96,6 @@ class BandaiAPI {
       onProgress(`Fetching history ${i + 1}/${events.length}: ${event.title || event.event_series_title || 'Event'}`);
 
       if (!eventId) {
-        console.warn('[BandaiTCG] No event ID found, keys:', Object.keys(event));
-        console.warn('[BandaiTCG] Event object:', JSON.stringify(event).substring(0, 500));
         results.push({ event, history: null });
         continue;
       }
@@ -120,7 +103,6 @@ class BandaiAPI {
       const history = await this.getEventHistory(eventId);
       results.push({ event, history });
 
-      // Small delay to avoid rate limiting
       if (i < events.length - 1) {
         await new Promise(r => setTimeout(r, 200));
       }
@@ -134,12 +116,10 @@ class BandaiAPI {
     onProgress('Checking for new events...');
     const allEvents = await this.getAllEvents('');
 
-    const storedCount = storedEventIds.size;
     const newEvents = allEvents.filter(event => {
       const eventId = event.event_id || event.id || event.eventId || event.event_schedule_id;
       return eventId && !storedEventIds.has(String(eventId));
     });
-    console.log(`[BandaiTCG] ${allEvents.length} total events, ${storedCount} stored, ${newEvents.length} new`);
 
     if (newEvents.length === 0) {
       onProgress('All events up to date!');
