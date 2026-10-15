@@ -48,6 +48,7 @@ To update to the latest version:
 - **Game Filtering** -- Filter all stats by specific Bandai TCG game titles (Digimon, One Piece, Dragon Ball, etc.)
 - **Event Type Filtering** -- Filter by event tier: Store Tournament, Release Event, Store Premier, or Official / Premier
 - **CSV Export** -- Export full match history for external analysis
+- **PDF Export** -- Save the whole dashboard as a PDF via a print-friendly layout
 - **Incremental Sync** -- Only fetches new events after the first load, powered by IndexedDB local storage
 
 ## Usage
@@ -62,6 +63,7 @@ To update to the latest version:
 8. **Search** for specific opponents using the search box in the opponents table
 9. Use **Full Refresh** if you need to re-download all events from scratch
 10. Use **Export CSV** to download your data for spreadsheets or external analysis
+11. Use **Export PDF** to save the dashboard as a PDF (pick "Save as PDF" in the print dialog)
 
 ## Project Structure
 

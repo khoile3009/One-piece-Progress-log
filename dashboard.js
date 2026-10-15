@@ -166,6 +166,12 @@ document.addEventListener('DOMContentLoaded', () => {
     URL.revokeObjectURL(url);
   });
 
+  // PDF export: print dialog with the @media print stylesheet applied;
+  // the user picks "Save as PDF" as the destination
+  document.getElementById('exportPdfBtn').addEventListener('click', () => {
+    window.print();
+  });
+
   // H2H modal
   document.getElementById('h2hClose').addEventListener('click', () => {
     document.getElementById('h2hModal').classList.remove('active');
@@ -335,8 +341,9 @@ function showDashboard(data) {
   document.getElementById('recentFormDetail').textContent =
     `${form10.wins}W-${form10.losses}L vs ${s.recentForm.overall.toFixed(0)}% overall`;
 
-  // Show export button
+  // Show export buttons
   document.getElementById('exportBtn').style.display = 'inline-block';
+  document.getElementById('exportPdfBtn').style.display = 'inline-block';
 
   // Charts
   const activeMode = document.querySelector('[data-trend].active')?.dataset.trend || 'cumulative';

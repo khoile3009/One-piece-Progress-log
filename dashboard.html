@@ -398,6 +398,20 @@
     /* Clickable event rows */
     tr.clickable-event { cursor: pointer; }
     tr.clickable-event:hover td { background: rgba(74, 158, 255, 0.06); }
+
+    /* Print / Export PDF */
+    @media print {
+      * {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .topbar { position: static; }
+      .topbar-actions, .panel-title .controls, #opponentSearch { display: none !important; }
+      .modal { display: none !important; }
+      .table-scroll { max-height: none; overflow: visible; }
+      .panel, .stat-card { break-inside: avoid; }
+      tr.clickable-event { cursor: default; }
+    }
   </style>
 </head>
 <body>
@@ -407,6 +421,7 @@
       <select id="gameFilter"><option value="">All Games</option></select>
       <select id="categoryFilter"><option value="">All Event Types</option></select>
       <button class="btn" id="exportBtn" style="background:var(--surface2);display:none;">Export CSV</button>
+      <button class="btn" id="exportPdfBtn" style="background:var(--surface2);display:none;">Export PDF</button>
       <button class="btn" id="fullRefreshBtn" style="background:var(--surface2);font-size:11px;padding:8px 12px;" title="Re-download all events from scratch">Full Refresh</button>
       <button class="btn" id="fetchBtn">Fetch Data</button>
     </div>
