@@ -89,7 +89,9 @@ document.addEventListener("DOMContentLoaded", () => {
             const api = new BandaiAPI(token);
 
             if (fullRefresh) {
-                await tournamentDB.clearAll();
+                // Do not wipe existing data: saveEvents() merges fetched history
+                // with stored history and preserves non-censored player names/IDs
+                // when the API returns censored data for the same rounds.
                 showStatus(
                     '<div class="spinner"></div><p>Full refresh — fetching all events...</p>',
                 );
@@ -190,6 +192,257 @@ document.addEventListener("DOMContentLoaded", () => {
     // the user picks "Save as PDF" as the destination
     document.getElementById("exportPdfBtn").addEventListener("click", () => {
         window.print();
+    });
+
+    // JSON export: download full IndexedDB backup
+    document.getElementById("exportJsonBtn").addEventListener("click", async () => {
+        try {
+            const records = await tournamentDB.exportAllEvents();
+            const json = JSON.stringify(records, null, 2);
+            const blob = new Blob([json], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `bandai_tcg_backup_${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch (err) {
+            showStatus(`Export error: ${err.message}`);
+            console.error(err);
+        }
+    });
+
+    // PNG export: render stats + trend chart + achievement tags to a PNG image
+    document.getElementById("exportPngBtn").addEventListener("click", async () => {
+        if (!currentStats) return;
+        try {
+            const s = currentStats;
+            const width = 900;
+            const height = 900;
+
+            const offCanvas = document.createElement("canvas");
+            offCanvas.width = width;
+            offCanvas.height = height;
+            const ctx = offCanvas.getContext("2d");
+
+            // ── Palette ──
+            const BG = "#0b0b14";
+            const SURFACE = "#141422";
+            const BORDER = "#2a2a44";
+            const TEXT = "#e8e8f0";
+            const DIM = "#7a7a9a";
+            const ACCENT = "#e94560";
+            const GREEN = "#4ecca3";
+            const YELLOW = "#f5c542";
+            const BLUE = "#4a9eff";
+            const RED = "#e94560";
+
+            // ── Helpers ──
+            const wrapText = (ctx, text, x, y, maxWidth, lineHeight) => {
+                const words = text.split(" ");
+                let line = "";
+                let lines = [];
+                for (let n = 0; n < words.length; n++) {
+                    const testLine = line + words[n] + " ";
+                    const metrics = ctx.measureText(testLine);
+                    if (metrics.width > maxWidth && n > 0) {
+                        lines.push(line);
+                        line = words[n] + " ";
+                    } else {
+                        line = testLine;
+                    }
+                }
+                lines.push(line);
+                lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineHeight));
+                return lines.length;
+            };
+
+            const roundedRect = (ctx, x, y, w, h, r) => {
+                ctx.beginPath();
+                ctx.moveTo(x + r, y);
+                ctx.lineTo(x + w - r, y);
+                ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+                ctx.lineTo(x + w, y + h - r);
+                ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+                ctx.lineTo(x + r, y + h);
+                ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+                ctx.lineTo(x, y + r);
+                ctx.quadraticCurveTo(x, y, x + r, y);
+                ctx.closePath();
+            };
+
+            const tagChip = (ctx, x, y, label, color) => {
+                const pad = 6;
+                const textW = ctx.measureText(label).width;
+                const chipW = textW + pad * 2;
+                const chipH = 22;
+                roundedRect(ctx, x, y, chipW, chipH, 11);
+                ctx.fillStyle = color;
+                ctx.fill();
+                ctx.fillStyle = "#0b0b14";
+                ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+                ctx.fillText(label, x + pad, y + pad + 8);
+            };
+
+            // ── Background ──
+            ctx.fillStyle = BG;
+            ctx.fillRect(0, 0, width, height);
+
+            // Subtle grid pattern
+            ctx.strokeStyle = BORDER;
+            ctx.lineWidth = 1;
+            for (let i = 40; i < width; i += 40) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, height); ctx.stroke();
+            }
+            for (let i = 40; i < height; i += 40) {
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(width, i); ctx.stroke();
+            }
+
+            // ── Header ──
+            ctx.fillStyle = TEXT;
+            ctx.font = "bold 24px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+            ctx.fillText("Bandai TCG", 40, 55);
+            ctx.fillStyle = ACCENT;
+            ctx.fillText("Tournament Stats", 190, 55);
+
+            ctx.fillStyle = DIM;
+            ctx.font = "14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+            ctx.fillText(`Generated ${new Date().toLocaleDateString()}`, 40, 75);
+
+            // ── Summary Row ──
+            const startY = 110;
+            const cardW = (width - 80 - 30) / 3;
+            const statCards = [
+                { label: "Events Played", value: s.totalEvents, color: BLUE },
+                { label: "Rounds Played", value: s.totalRounds, color: TEXT },
+                { label: "Win Rate", value: `${getWinRate(s.totalWins, s.totalLosses, s.totalDraws)}%`, color: s.totalWins / (s.totalWins + s.totalLosses + s.totalDraws) >= 0.5 ? GREEN : RED },
+                { label: "Record", value: `${s.totalWins}W - ${s.totalLosses}L - ${s.totalDraws}D`, color: TEXT },
+                { label: "Unique Opponents", value: s.opponentList.length, color: BLUE },
+                { label: "Best Streak", value: `${Math.max(s.streaks.longestWin, s.streaks.longestLoss)}`, color: YELLOW },
+            ];
+
+            statCards.forEach((card, i) => {
+                const col = i % 3;
+                const row = Math.floor(i / 3);
+                const x = 40 + col * (cardW + 15);
+                const y = startY + row * 75;
+                roundedRect(ctx, x, y, cardW, 60, 10);
+                ctx.fillStyle = SURFACE;
+                ctx.fill();
+                ctx.strokeStyle = BORDER;
+                ctx.stroke();
+
+                ctx.fillStyle = DIM;
+                ctx.font = "10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+                ctx.fillText(card.label, x + 15, y + 22);
+
+                ctx.fillStyle = card.color;
+                ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+                ctx.fillText(String(card.value), x + 15, y + 48);
+            });
+
+            const summaryEndY = startY + Math.ceil(statCards.length / 3) * 75 + 20;
+
+            // ── Player Tags ──
+            const tags = s.playerTags || [];
+            ctx.fillStyle = TEXT;
+            ctx.font = "bold 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+            ctx.fillText("Achievements", 40, summaryEndY + 25);
+
+            if (tags.length > 0) {
+                const tagXStart = 40;
+                let tagX = tagXStart;
+                let tagY = summaryEndY + 50;
+                let rowHeight = 0;
+
+                tags.forEach(tag => {
+                    const pad = 8;
+                    const textW = ctx.measureText(tag.label).width;
+                    const chipW = textW + pad * 2 + 20; // + icon space
+                    const chipH = 30;
+
+                    if (tagX + chipW > width - 40) {
+                        tagX = tagXStart;
+                        tagY += rowHeight + 12;
+                        rowHeight = 0;
+                    }
+
+                    // Icon
+                    ctx.font = "16px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+                    ctx.fillText(tag.icon, tagX + 6, tagY + chipH / 2 + 5);
+
+                    roundedRect(ctx, tagX + 22, tagY, chipW - 22, chipH, 12);
+                    ctx.fillStyle = tag.color;
+                    ctx.fill();
+                    ctx.fillStyle = "#0b0b14";
+                    ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+                    ctx.fillText(tag.label, tagX + 32, tagY + chipH / 2 + 5);
+
+                    tagX += chipW + 10;
+                    rowHeight = Math.max(rowHeight, chipH);
+                });
+            } else {
+                ctx.fillStyle = DIM;
+                ctx.font = "14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+                ctx.fillText("No achievements yet.", 40, summaryEndY + 55);
+            }
+
+            const tagsEndY = summaryEndY + (tags.length > 0 ? 100 : 60) + 30;
+
+            // ── Win Rate Chart ──
+            ctx.fillStyle = TEXT;
+            ctx.font = "bold 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+            ctx.fillText("Win Rate Trend", 40, tagsEndY + 25);
+
+            const trendCanvas = document.getElementById("trendChart");
+            if (trendCanvas && trendCanvas.getContext) {
+                const chartW = width - 80;
+                const chartH = 200;
+                ctx.drawImage(trendCanvas, 40, tagsEndY + 35, chartW, chartH);
+            }
+
+            // ── Footer ──
+            ctx.fillStyle = DIM;
+            ctx.font = "11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+            ctx.fillText("Generated with Bandai TCG Tournament Stats extension", 40, height - 20);
+            ctx.fillText(`Data as of ${new Date().toLocaleString()}`, width - 300, height - 20);
+
+            // Download
+            const url = offCanvas.toDataURL("image/png");
+            const downloadLink = document.createElement("a");
+            downloadLink.href = url;
+            downloadLink.download = `bandai_tcg_stats_${new Date().toISOString().slice(0, 10)}.png`;
+            downloadLink.click();
+            URL.revokeObjectURL(url);
+        } catch (err) {
+            showStatus(`Export error: ${err.message}`);
+            console.error(err);
+        }
+    });
+
+    // JSON import: trigger hidden file input
+    document.getElementById("importJsonBtn").addEventListener("click", () => {
+        document.getElementById("importJsonInput").click();
+    });
+
+    // JSON import: read file, parse, merge into IndexedDB, refresh dashboard
+    document.getElementById("importJsonInput").addEventListener("change", async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const records = JSON.parse(text);
+            if (!Array.isArray(records)) throw new Error("Invalid JSON format: expected an array");
+
+            const result = await tournamentDB.importEvents(records);
+            rawData = await tournamentDB.getAllEvents();
+            showDashboard(rawData);
+            showStatus(`Imported ${result.imported} event${result.imported !== 1 ? 's' : ''}.`);
+        } catch (err) {
+            showStatus(`Import error: ${err.message}`);
+            console.error(err);
+        }
+        e.target.value = '';
     });
 
     // H2H modal
@@ -406,6 +659,8 @@ function showDashboard(data) {
     // Show export buttons
     document.getElementById("exportBtn").style.display = "inline-block";
     document.getElementById("exportPdfBtn").style.display = "inline-block";
+    document.getElementById("exportJsonBtn").style.display = "inline-block";
+    document.getElementById("exportPngBtn").style.display = "inline-block";
 
     // Charts
     const activeMode =

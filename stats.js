@@ -243,6 +243,34 @@ function getWinRate(wins, losses, draws) {
     return ((wins / total) * 100).toFixed(1);
 }
 
+// Longest consecutive run of a given result in an array of "win"/"loss"/"draw"
+function longestRun(results, resultType) {
+    let max = 0;
+    let current = 0;
+    for (const r of results) {
+        if (r === resultType) {
+            current++;
+            if (current > max) max = current;
+        } else {
+            current = 0;
+        }
+    }
+    return max;
+}
+
+// Current (most recent) consecutive run of a given result, counting from the end
+function currentRun(results, resultType) {
+    let count = 0;
+    for (let i = results.length - 1; i >= 0; i--) {
+        if (results[i] === resultType) {
+            count++;
+        } else {
+            break;
+        }
+    }
+    return count;
+}
+
 // Day-of-week performance stats
 function computeDayOfWeekStats(tournamentData) {
     const days = {};
@@ -403,215 +431,558 @@ function computeEventRounds(tournamentData) {
     return eventRounds;
 }
 
+// ── Achievement Tag Configuration ──
+// Config-driven tag system. Each entry defines a tag (or a tiered set of tags
+// via `levels`). Entries without `levels` emit a single tag when `test` passes.
+// Entries with `levels` emit the highest tier whose `threshold` is met.
+
+const TAG_RARITY_COLORS = {
+    common:   "#4a9eff", // blue
+    uncommon: "#4ecca3", // green
+    rare:     "#f5c542", // yellow
+    epic:     "#e94560", // red
+    legendary:"#a78bfa", // purple
+};
+
+// Get known opponents (excluding "Unknown Opponent" / expired event entries)
+function getKnownOpponents(opponentList) {
+    return opponentList.filter(
+        (o) =>
+            o.name &&
+            o.name !== "Unknown Opponent" &&
+            !o.name.startsWith("Unknown ("),
+    );
+}
+
+const TAG_CONFIG = [
+    {
+        id: "champion",
+        label: "Champion",
+        icon: "\uD83C\uDFC6",
+        levels: [
+            { threshold: 1, rarity: "common", label: "First Blood" },
+            { threshold: 3, rarity: "uncommon", label: "Champion" },
+            { threshold: 9, rarity: "rare", label: "King of the Hill" },
+            { threshold: 27, rarity: "legendary", label: "Undisputed" },
+        ],
+        test: (stats) => {
+            const wins = stats.events.filter((e) => e.rank === 1).length;
+            const pct = stats.totalEvents > 0 ? (wins / stats.totalEvents) * 100 : 0;
+            // Require both absolute count AND minimum win percentage
+            if (wins >= 27 && pct >= 10) return 4;
+            if (wins >= 9 && pct >= 5) return 3;
+            if (wins >= 3 && pct >= 3) return 2;
+            if (wins >= 1 && pct >= 1) return 1;
+            return 0;
+        },
+        desc: (stats) => {
+            const n = stats.events.filter((e) => e.rank === 1).length;
+            return `${n} first place finish${n > 1 ? "es" : ""}`;
+        },
+    },
+    {
+        id: "podium-regular",
+        label: "Podium Regular",
+        icon: "\uD83E\uDD47",
+        levels: [
+            { threshold: 3, rarity: "common", label: "Podium Regular" },
+            { threshold: 9, rarity: "uncommon", label: "Podium Hunter" },
+            { threshold: 27, rarity: "rare", label: "Podium Machine" },
+            { threshold: 81, rarity: "legendary", label: "Always on Podium" },
+        ],
+        test: (stats) => {
+            const podiums = stats.events.filter((e) => e.rank != null && e.rank <= 3).length;
+            const pct = stats.totalEvents > 0 ? (podiums / stats.totalEvents) * 100 : 0;
+            if (podiums >= 81 && pct >= 20) return 4;
+            if (podiums >= 27 && pct >= 15) return 3;
+            if (podiums >= 9 && pct >= 10) return 2;
+            if (podiums >= 3 && pct >= 5) return 1;
+            return 0;
+        },
+        desc: (stats) => {
+            const n = stats.events.filter((e) => e.rank != null && e.rank <= 3).length;
+            return `${n} top-3 finishes`;
+        },
+    },
+    {
+        id: "undefeated-run",
+        label: "Undefeated Run",
+        icon: "\uD83D\uDD25",
+        levels: [
+            { threshold: 1, rarity: "common", label: "Clean Sheet" },
+            { threshold: 3, rarity: "uncommon", label: "Undefeated Run" },
+            { threshold: 9, rarity: "rare", label: "Impervious" },
+            { threshold: 27, rarity: "legendary", label: "Untouchable" },
+        ],
+        test: (stats) => {
+            const clean = stats.events.filter((e) => e.losses === 0 && e.totalRounds >= 3).length;
+            const pct = stats.totalEvents > 0 ? (clean / stats.totalEvents) * 100 : 0;
+            if (clean >= 27 && pct >= 10) return 4;
+            if (clean >= 9 && pct >= 5) return 3;
+            if (clean >= 3 && pct >= 3) return 2;
+            if (clean >= 1 && pct >= 1) return 1;
+            return 0;
+        },
+        desc: (stats) => {
+            const n = stats.events.filter((e) => e.losses === 0 && e.totalRounds >= 3).length;
+            return `${n} event${n > 1 ? "s" : ""} with zero losses`;
+        },
+    },
+    {
+        id: "loss-merchant",
+        label: "Loss Merchant",
+        icon: "\uD83D\uDE44",
+        levels: [
+            { threshold: 1, rarity: "common", lossCount: 3, label: "3-Loss Merchant" },
+            { threshold: 2, rarity: "uncommon", lossCount: 2, label: "2-Loss Merchant" },
+            { threshold: 3, rarity: "rare", lossCount: 1, label: "1-Loss Merchant" },
+        ],
+        test: (stats) => {
+            const oneLoss = stats.events.filter(
+                (e) => e.losses === 1 && e.totalRounds >= 3,
+            ).length;
+            if (oneLoss >= 3 && oneLoss / stats.totalEvents >= 0.4) return 3;
+            const twoLoss = stats.events.filter(
+                (e) => e.losses === 2 && e.totalRounds >= 3,
+            ).length;
+            if (twoLoss >= 3 && twoLoss / stats.totalEvents >= 0.4) return 2;
+            const threeLoss = stats.events.filter(
+                (e) => e.losses === 3 && e.totalRounds >= 3,
+            ).length;
+            if (threeLoss >= 3 && threeLoss / stats.totalEvents >= 0.4) return 1;
+            return 0;
+        },
+        desc: (stats, level) => {
+            const n = stats.events.filter(
+                (e) => e.losses === level.lossCount && e.totalRounds >= 3,
+            ).length;
+            return `${n}/${stats.totalEvents} events with exactly ${level.lossCount} loss${level.lossCount !== 1 ? "es" : ""}`;
+        },
+    },
+    {
+        id: "slow-starter",
+        label: "Slow Starter",
+        icon: "\uD83D\uDC22",
+        rarity: "uncommon",
+        test: (stats, tournamentData) => {
+            let r1Losses = 0,
+                r1Total = 0;
+            for (const { history } of tournamentData) {
+                if (!history?.rounds?.length) continue;
+                const r1 = history.rounds.find(
+                    (r) => r.round_no === 1 && !r.is_by_win,
+                );
+                if (r1) {
+                    r1Total++;
+                    if (getRoundResult(r1) === "loss") r1Losses++;
+                }
+            }
+            return r1Total >= 3 && r1Losses / r1Total >= 0.4;
+        },
+        desc: (stats, tournamentData) => {
+            let r1Losses = 0,
+                r1Total = 0;
+            for (const { history } of tournamentData) {
+                if (!history?.rounds?.length) continue;
+                const r1 = history.rounds.find(
+                    (r) => r.round_no === 1 && !r.is_by_win,
+                );
+                if (r1) {
+                    r1Total++;
+                    if (getRoundResult(r1) === "loss") r1Losses++;
+                }
+            }
+            return `Loses round 1 in ${((r1Losses / r1Total) * 100).toFixed(0)}% of events`;
+        },
+    },
+    {
+        id: "win-streak",
+        label: "Win Streak",
+        icon: "\uD83D\uDD25",
+        levels: [
+            { threshold: 3, rarity: "common", label: "Career Best" },
+            { threshold: 5, rarity: "uncommon", label: "Personal Best" },
+            { threshold: 7, rarity: "rare", label: "Peak Performance" },
+            { threshold: 10, rarity: "legendary", label: "All-Time Great" },
+        ],
+        test: (stats) => {
+            const streak = stats.streaks.longestWin;
+            if (streak >= 10) return 4;
+            if (streak >= 7) return 3;
+            if (streak >= 5) return 2;
+            if (streak >= 3) return 1;
+            return 0;
+        },
+        desc: (stats, level) => `Career best: ${level.threshold}-game win streak`,
+    },
+    {
+        id: "rising-star",
+        label: "Rising Star",
+        icon: "\uD83D\uDE80",
+        rarity: "rare",
+        test: (stats) =>
+            stats.recentForm.last10.total >= 10 &&
+            stats.recentForm.last10.winRate - stats.recentForm.overall >= 15,
+        desc: (stats) =>
+            `Last 10: ${stats.recentForm.last10.winRate.toFixed(0)}% vs ${stats.recentForm.overall.toFixed(0)}% career`,
+    },
+    {
+        id: "slumping",
+        label: "Slumping",
+        icon: "\uD83D\uDCC9",
+        rarity: "rare",
+        test: (stats) =>
+            stats.recentForm.last10.total >= 10 &&
+            stats.recentForm.overall - stats.recentForm.last10.winRate >= 15,
+        desc: (stats) =>
+            `Last 10: ${stats.recentForm.last10.winRate.toFixed(0)}% vs ${stats.recentForm.overall.toFixed(0)}% career`,
+    },
+    {
+        id: "tournament-veteran",
+        label: "Tournament Veteran",
+        icon: "\uD83C\uDF96\uFE0F",
+        levels: [
+            { threshold: 20, rarity: "common", label: "Regular" },
+            { threshold: 50, rarity: "uncommon", label: "Veteran" },
+            { threshold: 100, rarity: "rare", label: "Legend" },
+            { threshold: 200, rarity: "legendary", label: "Immortal" },
+        ],
+        test: (stats) => {
+            const events = stats.totalEvents;
+            if (events >= 200) return 4;
+            if (events >= 100) return 3;
+            if (events >= 50) return 2;
+            if (events >= 20) return 1;
+            return 0;
+        },
+        desc: (stats) => `${stats.totalEvents} events played`,
+    },
+    {
+        id: "road-warrior",
+        label: "Road Warrior",
+        icon: "\uD83D\uDE97",
+        levels: [
+            { threshold: 4, rarity: "common", label: "Regular Traveler" },
+            { threshold: 8, rarity: "uncommon", label: "Road Warrior" },
+            { threshold: 12, rarity: "rare", label: "Road Warrior Elite" },
+            { threshold: 16, rarity: "legendary", label: "Perpetual Traveler" },
+        ],
+        test: (stats) => {
+            const months = Object.keys(stats.monthlyStats);
+            if (months.length === 0) return 0;
+            const avg = stats.totalEvents / months.length;
+            if (avg >= 16) return 4;
+            if (avg >= 12) return 3;
+            if (avg >= 8) return 2;
+            if (avg >= 4) return 1;
+            return 0;
+        },
+        desc: (stats) => {
+            const months = Object.keys(stats.monthlyStats);
+            return `${(stats.totalEvents / months.length).toFixed(1)} events/month average`;
+        },
+    },
+    {
+        id: "rival-slayer",
+        label: "Rival Slayer",
+        icon: "\u2694\uFE0F",
+        rarity: "uncommon",
+        test: (stats) => {
+            const rivals = getKnownOpponents(stats.opponentList).filter(
+                (o) => o.totalMatches >= 5,
+            );
+            return rivals.length > 0 && rivals[0].winRate > 66;
+        },
+        desc: (stats) => {
+            const top = getKnownOpponents(stats.opponentList).filter(
+                (o) => o.totalMatches >= 5,
+            )[0];
+            return `You beat ${top.name} ${top.winRate.toFixed(0)}% of the time (${top.totalMatches} matches)`;
+        },
+    },
+    {
+        id: "rival-prey",
+        label: "Rival's Prey",
+        icon: "\uD83D\uDC23",
+        rarity: "rare",
+        test: (stats) => {
+            const rivals = getKnownOpponents(stats.opponentList).filter(
+                (o) => o.totalMatches >= 5,
+            );
+            return rivals.length > 0 && rivals[0].winRate > 0 && rivals[0].winRate < 33;
+        },
+        desc: (stats) => {
+            const top = getKnownOpponents(stats.opponentList).filter(
+                (o) => o.totalMatches >= 5,
+            )[0];
+            return `${top.name} beats you ${(100 - top.winRate).toFixed(0)}% of the time (${top.totalMatches} matches)`;
+        },
+    },
+    {
+        id: "rivalry",
+        label: "Rivalry",
+        icon: "\u2694\uFE0F",
+        rarity: "common",
+        test: (stats) => {
+            const rivals = getKnownOpponents(stats.opponentList).filter(
+                (o) => o.totalMatches >= 5,
+            );
+            return rivals.length > 0 && rivals[0].winRate >= 33 && rivals[0].winRate <= 66;
+        },
+        desc: (stats) => {
+            const top = getKnownOpponents(stats.opponentList).filter(
+                (o) => o.totalMatches >= 5,
+            )[0];
+            return `Evenly matched vs ${top.name}: ${top.winRate.toFixed(0)}% (${top.totalMatches} matches)`;
+        },
+    },
+    {
+        id: "dominator",
+        label: "Dominator",
+        icon: "\uD83D\uDCAA",
+        rarity: "epic",
+        test: (stats) =>
+            stats.totalRounds >= 20 &&
+            (stats.totalWins / stats.totalRounds) * 100 >= 65,
+        desc: (stats) =>
+            `${((stats.totalWins / stats.totalRounds) * 100).toFixed(0)}% win rate across ${stats.totalRounds} games`,
+    },
+    {
+        id: "iron-will",
+        label: "Iron Will",
+        icon: "\uD83D\uDEE1\uFE0F",
+        rarity: "rare",
+        test: (stats) =>
+            stats.totalRounds >= 30 && stats.streaks.longestLoss <= 2,
+        desc: (stats) =>
+            `Never lost more than ${stats.streaks.longestLoss} in a row over ${stats.totalRounds} games`,
+    },
+    {
+        id: "loss-streak",
+        label: "Loss Streak",
+        icon: "\uD83D\uDC94",
+        levels: [
+            { threshold: 3, rarity: "common", label: "Career Worst" },
+            { threshold: 5, rarity: "uncommon", label: "Personal Low" },
+            { threshold: 7, rarity: "rare", label: "All-Time Struggle" },
+            { threshold: 10, rarity: "legendary", label: "Darkest Period" },
+        ],
+        test: (stats) => {
+            const streak = stats.streaks.longestLoss;
+            if (streak >= 10) return 4;
+            if (streak >= 7) return 3;
+            if (streak >= 5) return 2;
+            if (streak >= 3) return 1;
+            return 0;
+        },
+        desc: (stats, level) => `Career worst: ${level.threshold}-game loss streak`,
+    },
+    {
+        id: "recent-win-streak",
+        label: "Recent Win Streak",
+        icon: "\uD83D\uDD25",
+        levels: [
+            { threshold: 3, rarity: "common", label: "Getting Warmed Up" },
+            { threshold: 5, rarity: "uncommon", label: "On a Roll" },
+            { threshold: 7, rarity: "rare", label: "On Fire" },
+            { threshold: 10, rarity: "legendary", label: "Unstoppable" },
+        ],
+        test: (stats) => {
+            const results = stats.recentForm?.recentResults || [];
+            const streak = currentRun(results, "win");
+            if (streak >= 10) return 4;
+            if (streak >= 7) return 3;
+            if (streak >= 5) return 2;
+            if (streak >= 3) return 1;
+            return 0;
+        },
+        desc: (stats, level) => `Last 20: ${level.threshold}-game win streak`,
+    },
+    {
+        id: "recent-loss-streak",
+        label: "Recent Loss Streak",
+        icon: "\uD83D\uDC94",
+        levels: [
+            { threshold: 3, rarity: "common", label: "Rough Patch" },
+            { threshold: 5, rarity: "uncommon", label: "Cold Streak" },
+            { threshold: 7, rarity: "rare", label: "Rock Bottom" },
+            { threshold: 10, rarity: "legendary", label: "Commit to the Bit" },
+        ],
+        test: (stats) => {
+            const results = stats.recentForm?.recentResults || [];
+            const streak = currentRun(results, "loss");
+            if (streak >= 10) return 4;
+            if (streak >= 7) return 3;
+            if (streak >= 5) return 2;
+            if (streak >= 3) return 1;
+            return 0;
+        },
+        desc: (stats, level) => `Last 20: ${level.threshold}-game loss streak`,
+    },
+    {
+        id: "easy-prey",
+        label: "Easy Prey",
+        icon: "\uD83D\uDC23",
+        rarity: "rare",
+        test: (stats) =>
+            stats.totalRounds >= 20 &&
+            (stats.totalWins / stats.totalRounds) * 100 < 35,
+        desc: (stats) =>
+            `${((stats.totalWins / stats.totalRounds) * 100).toFixed(0)}% win rate across ${stats.totalRounds} games`,
+    },
+    {
+        id: "hermit",
+        label: "Hermit",
+        icon: "\uD83D\uDC68\u200D\uD83D\uDD4A\u200D\uD83D\uDC68\u200D\uD83D\uDC68",
+        levels: [
+            { threshold: 1, rarity: "common", label: "Casual" },
+            { threshold: 2, rarity: "uncommon", label: "Hermit" },
+            { threshold: 3, rarity: "rare", label: "Ghost" },
+            { threshold: 4, rarity: "legendary", label: "Mythical" },
+        ],
+        test: (stats) => {
+            const months = Object.keys(stats.monthlyStats);
+            if (months.length === 0) return 0;
+            const avg = stats.totalEvents / months.length;
+            if (avg < 0.5) return 4;
+            if (avg < 1) return 3;
+            if (avg < 2) return 2;
+            if (avg < 3) return 1;
+            return 0;
+        },
+        desc: (stats) => {
+            const months = Object.keys(stats.monthlyStats);
+            return `${(stats.totalEvents / months.length).toFixed(2)} events/month average`;
+        },
+    },
+    {
+        id: "nemesis",
+        label: "Nemesis",
+        icon: "\uD83D\uDDFF\uFE0F",
+        rarity: "epic",
+        test: (stats) => {
+            const top = getKnownOpponents(stats.opponentList)[0];
+            return top && top.totalMatches >= 5 && top.wins === 0;
+        },
+        desc: (stats) => {
+            const top = getKnownOpponents(stats.opponentList)[0];
+            if (!top) return "Nemesis";
+            return `You've never beaten ${top.name} in ${top.totalMatches} matches`;
+        },
+    },
+    {
+        id: "fast-starter",
+        label: "Fast Starter",
+        icon: "\u23F3",
+        rarity: "uncommon",
+        test: (stats, tournamentData) => {
+            let r1Wins = 0,
+                r1Total = 0;
+            for (const { history } of tournamentData) {
+                if (!history?.rounds?.length) continue;
+                const r1 = history.rounds.find(
+                    (r) => r.round_no === 1 && !r.is_by_win,
+                );
+                if (r1) {
+                    r1Total++;
+                    if (getRoundResult(r1) === "win") r1Wins++;
+                }
+            }
+            return r1Total >= 3 && r1Wins / r1Total >= 0.6;
+        },
+        desc: (stats, tournamentData) => {
+            let r1Wins = 0,
+                r1Total = 0;
+            for (const { history } of tournamentData) {
+                if (!history?.rounds?.length) continue;
+                const r1 = history.rounds.find(
+                    (r) => r.round_no === 1 && !r.is_by_win,
+                );
+                if (r1) {
+                    r1Total++;
+                    if (getRoundResult(r1) === "win") r1Wins++;
+                }
+            }
+            return `Wins round 1 in ${((r1Wins / r1Total) * 100).toFixed(0)}% of events`;
+        },
+    },
+    {
+        id: "hot-streak",
+        label: "Hot Streak",
+        icon: "\uD83D\uDD25",
+        levels: [
+            { threshold: 60, rarity: "rare", label: "Hot Streak" },
+            { threshold: 80, rarity: "legendary", label: "God Mode" },
+        ],
+        test: (stats) => {
+            const wr = stats.recentForm.last20.winRate;
+            if (wr >= 80) return 2;
+            if (wr >= 60) return 1;
+            return 0;
+        },
+        desc: (stats, level) => `Last 20: ${stats.recentForm.last20.winRate.toFixed(0)}% win rate`,
+    },
+    {
+        id: "tilting",
+        label: "Tilting",
+        icon: "\uD83D\uDCAB",
+        levels: [
+            { threshold: 60, rarity: "rare", label: "Tilting" },
+            { threshold: 80, rarity: "legendary", label: "The Yips" },
+        ],
+        test: (stats) => {
+            const lossRate = 100 - stats.recentForm.last20.winRate;
+            if (lossRate >= 80) return 2;
+            if (lossRate >= 60) return 1;
+            return 0;
+        },
+        desc: (stats, level) => `Last 20: ${stats.recentForm.last20.winRate.toFixed(0)}% win rate`,
+    },
+    {
+        id: "unbeaten-run",
+        label: "Unbeaten Run",
+        icon: "\uD83D\uDD25",
+        rarity: "epic",
+        test: (stats) =>
+            stats.recentForm.last20.total >= 10 &&
+            stats.recentForm.last20.losses === 0,
+        desc: (stats) =>
+            `Last 20 matches unbeaten (${stats.recentForm.last20.wins}W-${stats.recentForm.last20.draws}D)`,
+    },
+];
+
 // Player achievement tags based on stats
 function computePlayerTags(stats, tournamentData) {
     const tags = [];
 
     if (stats.totalEvents === 0) return tags;
 
-    const wr =
-        stats.totalRounds > 0 ? (stats.totalWins / stats.totalRounds) * 100 : 0;
+    for (const def of TAG_CONFIG) {
+        let qualified = false;
+        let level = null;
 
-    // Champion - has a #1 finish
-    const firstPlace = stats.events.filter((e) => e.rank === 1);
-    if (firstPlace.length > 0) {
-        tags.push({
-            label: "Champion",
-            icon: "\uD83C\uDFC6",
-            color: "#f5c542",
-            desc: `${firstPlace.length} first place finish${firstPlace.length > 1 ? "es" : ""}`,
-        });
-    }
-
-    // Podium Finisher - top 3 finish
-    const podiums = stats.events.filter((e) => e.rank != null && e.rank <= 3);
-    if (podiums.length >= 3) {
-        tags.push({
-            label: "Podium Regular",
-            icon: "\uD83E\uDD47",
-            color: "#4ecca3",
-            desc: `${podiums.length} top-3 finishes`,
-        });
-    }
-
-    // Undefeated Run - at least one event with 0 losses
-    const undefeated = stats.events.filter(
-        (e) => e.losses === 0 && e.totalRounds >= 3,
-    );
-    if (undefeated.length > 0) {
-        tags.push({
-            label: "Undefeated Run",
-            icon: "\uD83D\uDD25",
-            color: "#4ecca3",
-            desc: `${undefeated.length} event${undefeated.length > 1 ? "s" : ""} with zero losses`,
-        });
-    }
-
-    // 1-Loss Merchant - majority of events have exactly 1 loss
-    const oneLossEvents = stats.events.filter(
-        (e) => e.losses === 1 && e.totalRounds >= 3,
-    );
-    if (
-        oneLossEvents.length >= 3 &&
-        oneLossEvents.length / stats.totalEvents >= 0.4
-    ) {
-        tags.push({
-            label: "1-Loss Merchant",
-            icon: "\uD83D\uDE44",
-            color: "#f5c542",
-            desc: `${oneLossEvents.length}/${stats.totalEvents} events with exactly 1 loss`,
-        });
-    }
-
-    // Slow Starter - loses round 1 frequently
-    let r1Losses = 0,
-        r1Total = 0;
-    for (const { history } of tournamentData) {
-        if (!history?.rounds?.length) continue;
-        const r1 = history.rounds.find((r) => r.round_no === 1 && !r.is_by_win);
-        if (r1) {
-            r1Total++;
-            if (getRoundResult(r1) === "loss") r1Losses++;
+        if (def.levels) {
+            const value = def.test(stats, tournamentData);
+            if (Number.isInteger(value) && value > 0 && value <= def.levels.length) {
+                level = def.levels[value - 1];
+                qualified = true;
+            }
+        } else {
+            qualified = def.test(stats, tournamentData);
         }
-    }
-    if (r1Total >= 5 && r1Losses / r1Total >= 0.5) {
-        tags.push({
-            label: "Slow Starter",
-            icon: "\uD83D\uDC22",
-            color: "#e94560",
-            desc: `Loses round 1 in ${((r1Losses / r1Total) * 100).toFixed(0)}% of events`,
-        });
-    }
 
-    // Hot Streak
-    if (stats.streaks.longestWin >= 7) {
-        tags.push({
-            label: "On Fire",
-            icon: "\uD83D\uDD25",
-            color: "#e94560",
-            desc: `${stats.streaks.longestWin}-game win streak`,
-        });
-    } else if (stats.streaks.longestWin >= 5) {
-        tags.push({
-            label: "Hot Streak",
-            icon: "\u26A1",
-            color: "#f5c542",
-            desc: `${stats.streaks.longestWin}-game win streak`,
-        });
-    }
+        if (!qualified) continue;
 
-    // Rising Star - recent form much better than overall
-    if (stats.recentForm.last10.total >= 10) {
-        const diff = stats.recentForm.last10.winRate - stats.recentForm.overall;
-        if (diff >= 15) {
-            tags.push({
-                label: "Rising Star",
-                icon: "\uD83D\uDE80",
-                color: "#4ecca3",
-                desc: `Last 10: ${stats.recentForm.last10.winRate.toFixed(0)}% vs ${stats.recentForm.overall.toFixed(0)}% career`,
-            });
-        } else if (diff <= -15) {
-            tags.push({
-                label: "Slumping",
-                icon: "\uD83D\uDCC9",
-                color: "#e94560",
-                desc: `Last 10: ${stats.recentForm.last10.winRate.toFixed(0)}% vs ${stats.recentForm.overall.toFixed(0)}% career`,
-            });
-        }
-    }
+        const rarity = level ? level.rarity : def.rarity;
+        const color = TAG_RARITY_COLORS[rarity] || "#7a7a9a";
+        const desc = def.desc ? def.desc(stats, def.levels ? level : tournamentData) : "";
 
-    // Veteran
-    if (stats.totalEvents >= 50) {
+        const label = level?.label || def.label;
         tags.push({
-            label: "Legend",
-            icon: "\u2B50",
-            color: "#f5c542",
-            desc: `${stats.totalEvents} events played`,
-        });
-    } else if (stats.totalEvents >= 20) {
-        tags.push({
-            label: "Veteran",
-            icon: "\uD83C\uDF96\uFE0F",
-            color: "#4a9eff",
-            desc: `${stats.totalEvents} events played`,
-        });
-    }
-
-    // Road Warrior - plays a lot of events per month
-    const months = Object.keys(stats.monthlyStats);
-    if (months.length > 0) {
-        const avgPerMonth = stats.totalEvents / months.length;
-        if (avgPerMonth >= 4) {
-            tags.push({
-                label: "Road Warrior",
-                icon: "\uD83D\uDE97",
-                color: "#4a9eff",
-                desc: `${avgPerMonth.toFixed(1)} events/month average`,
-            });
-        }
-    }
-
-    // Draw Magnet
-    if (
-        stats.totalRounds >= 20 &&
-        stats.totalDraws / stats.totalRounds >= 0.1
-    ) {
-        tags.push({
-            label: "Draw Magnet",
-            icon: "\uD83E\uDD1D",
-            color: "#f5c542",
-            desc: `${((stats.totalDraws / stats.totalRounds) * 100).toFixed(0)}% draw rate`,
-        });
-    }
-
-    // Rival - has an opponent faced 5+ times
-    const bigRivals = stats.opponentList.filter((o) => o.totalMatches >= 5);
-    if (bigRivals.length > 0) {
-        const top = bigRivals[0];
-        tags.push({
-            label: "Rivalry",
-            icon: "\u2694\uFE0F",
-            color: "#e94560",
-            desc: `Faced ${top.name} ${top.totalMatches} times`,
-        });
-    }
-
-    // Weekend Warrior - most games on Sat/Sun
-    if (stats.dayOfWeek) {
-        const sat = stats.dayOfWeek["Sat"];
-        const sun = stats.dayOfWeek["Sun"];
-        const weekendGames =
-            sat.wins +
-            sat.losses +
-            sat.draws +
-            (sun.wins + sun.losses + sun.draws);
-        if (weekendGames > 0 && weekendGames / stats.totalRounds >= 0.8) {
-            tags.push({
-                label: "Weekend Warrior",
-                icon: "\uD83C\uDF1F",
-                color: "#4a9eff",
-                desc: `${((weekendGames / stats.totalRounds) * 100).toFixed(0)}% of games on weekends`,
-            });
-        }
-    }
-
-    // Dominator - >65% win rate with 20+ games
-    if (stats.totalRounds >= 20 && wr >= 65) {
-        tags.push({
-            label: "Dominator",
-            icon: "\uD83D\uDCAA",
-            color: "#4ecca3",
-            desc: `${wr.toFixed(0)}% win rate across ${stats.totalRounds} games`,
-        });
-    }
-
-    // Iron Will - long loss streak is short despite many games
-    if (stats.totalRounds >= 30 && stats.streaks.longestLoss <= 2) {
-        tags.push({
-            label: "Iron Will",
-            icon: "\uD83D\uDEE1\uFE0F",
-            color: "#4a9eff",
-            desc: `Never lost more than ${stats.streaks.longestLoss} in a row over ${stats.totalRounds} games`,
+            label,
+            icon: def.icon,
+            color,
+            desc,
         });
     }
 
@@ -685,5 +1056,6 @@ if (typeof module !== "undefined" && module.exports) {
         getRoundResult,
         getWinRate,
         exportToCSV,
+        computePlayerTags,
     };
 }
